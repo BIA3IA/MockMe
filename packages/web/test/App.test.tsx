@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import { App } from "../src/App.js";
 
 describe("App", () => {
-  it("renders the MockMe placeholder heading", () => {
+  it("shows the login page when there is no authenticated session", async () => {
     render(<App />);
-    expect(screen.getByRole("heading", { name: "MockMe" })).toBeInTheDocument();
+    // `GET /api/auth/me` fallisce (nessun server in ascolto in questo test):
+    // `useCurrentUser` tratta l'errore come "non autenticato" e mostra il login.
+    expect(await screen.findByRole("heading", { name: /accesso/i })).toBeInTheDocument();
   });
 });
