@@ -23,7 +23,7 @@ Questo file è la fonte di verità per riprendere il lavoro autonomamente (dopo 
 ## Stato milestone (vedi docs/roadmap.md per dettagli)
 - [x] M1 — Scaffold monorepo e tooling — **Committato** (`9e7687e`)
 - [x] M2 — Autenticazione e modello dati di base — **Committato** (`9595cee`, cleanup `99b5a8f`)
-- [x] M3 — CRUD Mock Route statiche e Gateway happy path — **Implementato e verificato, in attesa di commit**
+- [x] M3 — CRUD Mock Route statiche e Gateway happy path — **Committato**
 - [ ] M4 — Group, Tag, ricerca e filtri, enable/disable
 - [ ] M5 — Concorrenza ottimistica
 - [ ] M6 — Motore di esecuzione sandboxed delle Dynamic Rules
