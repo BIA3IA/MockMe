@@ -1,0 +1,89 @@
+/**
+ * Test unitari (nessun Postgres richiesto) della logica pura di costruzione
+ * del router del Mock Gateway (docs/technical-spec.md, "Testing strategy":
+ * "matching method+path con path params"). `buildGatewayRouter` è
+ * deliberatamente separata da `rebuildRouterCache` (che richiede DB reale)
+ * proprio per essere testabile qui senza Postgres — vedi
+ * src/runtime/router-cache.ts.
+ */
+import { describe, expect, it } from "vitest";
+
+import { buildGatewayRouter, type MockRouteHandlerConfig } from "../src/runtime/router-cache.js";
+
+function route(overrides: Partial<MockRouteHandlerConfig>): MockRouteHandlerConfig {
+  return {
+    id: "11111111-1111-1111-1111-111111111111",
+    method: "GET",
+    path: "/health",
+    statusCode: 200,
+    responseHeaders: {},
+    responseBodyTemplate: { status: "ok" },
+    ...overrides,
+  };
+}
+
+describe("buildGatewayRouter", () => {
+  it("matches a simple static route and returns the configured status/body", async () => {
+    const router = buildGatewayRouter([route({})]);
+
+    const res = await router.request("/health");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: "ok" });
+  });
+
+  it("supports path params: GET /users/:id matches GET /users/42 with params.id === '42'", async () => {
+    const router = buildGatewayRouter([
+      route({
+        id: "22222222-2222-2222-2222-222222222222",
+        method: "GET",
+        path: "/users/:id",
+        responseBodyTemplate: { received: true },
+      }),
+    ]);
+
+    const res = await router.request("/users/42");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true });
+  });
+
+  it("does not match a different method on the same path (POST vs GET)", async () => {
+    const router = buildGatewayRouter([route({ method: "GET", path: "/users/:id" })]);
+
+    const res = await router.request("/users/42", { method: "POST" });
+    expect(res.status).toBe(404);
+  });
+
+  it("applies configured response headers", async () => {
+    const router = buildGatewayRouter([route({ responseHeaders: { "x-custom": "value" } })]);
+
+    const res = await router.request("/health");
+    expect(res.headers.get("x-custom")).toBe("value");
+  });
+
+  it("writes no body when responseBodyTemplate is absent (e.g. 204)", async () => {
+    const router = buildGatewayRouter([
+      route({ statusCode: 204, responseBodyTemplate: undefined }),
+    ]);
+
+    const res = await router.request("/health");
+    expect(res.status).toBe(204);
+    const text = await res.text();
+    expect(text).toBe("");
+  });
+
+  it("returns literal placeholders in the body unresolved (no {{name}} resolution in this milestone)", async () => {
+    const router = buildGatewayRouter([
+      route({ responseBodyTemplate: { greeting: "Hello {{username}}" } }),
+    ]);
+
+    const res = await router.request("/health");
+    expect(await res.json()).toEqual({ greeting: "Hello {{username}}" });
+  });
+
+  it("returns Hono's default 404 when no route matches at all", async () => {
+    const router = buildGatewayRouter([route({ path: "/health" })]);
+
+    const res = await router.request("/does-not-exist");
+    expect(res.status).toBe(404);
+  });
+});

@@ -7,19 +7,13 @@
  * Uso: pnpm --filter @mockme/api run seed
  */
 import "dotenv/config";
-import { eq } from "drizzle-orm";
 
 import { db } from "../src/db/client.js";
 import { environments } from "../src/db/schema.js";
-
-const DEFAULT_ENVIRONMENT_NAME = "default";
+import { DEFAULT_ENVIRONMENT_NAME, findSingletonEnvironment } from "../src/db/environment.js";
 
 async function main(): Promise<void> {
-  const [existing] = await db
-    .select()
-    .from(environments)
-    .where(eq(environments.name, DEFAULT_ENVIRONMENT_NAME))
-    .limit(1);
+  const existing = await findSingletonEnvironment();
 
   if (existing) {
     console.log(

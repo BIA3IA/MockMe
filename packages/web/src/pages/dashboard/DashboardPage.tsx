@@ -1,6 +1,7 @@
 import type { PublicUser } from "@mockme/shared";
 
 import { apiClient } from "../../lib/api-client.js";
+import { MockRoutesPanel } from "../routes/MockRoutesPanel.js";
 
 export interface DashboardPageProps {
   user: PublicUser;
@@ -8,9 +9,10 @@ export interface DashboardPageProps {
 }
 
 /**
- * Pagina protetta placeholder: nessuna funzionalità applicativa ancora
- * disponibile (CRUD di MockRoute/Group/Tag/DynamicRule arriva nei milestone
- * successivi, vedi docs/roadmap.md).
+ * Pagina protetta: a partire dal Milestone 3 ospita la lista/creazione di
+ * Mock Route (`MockRoutesPanel`). Group/Tag, ricerca/filtri e l'editor
+ * completo con tab arrivano nei milestone successivi (M4/M8), vedi
+ * docs/roadmap.md.
  */
 export function DashboardPage({ user, onLoggedOut }: DashboardPageProps): JSX.Element {
   async function handleLogout(): Promise<void> {
@@ -24,10 +26,10 @@ export function DashboardPage({ user, onLoggedOut }: DashboardPageProps): JSX.El
       <p>
         Bentornato, {user.displayName} ({user.email}).
       </p>
-      <p>Nessuna funzionalità applicativa ancora disponibile (arriva nei milestone successivi).</p>
       <button type="button" onClick={() => void handleLogout()}>
         Esci
       </button>
+      <MockRoutesPanel />
     </main>
   );
 }
