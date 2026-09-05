@@ -25,7 +25,7 @@ Questo file è la fonte di verità per riprendere il lavoro autonomamente (dopo 
 - [x] M2 — Autenticazione e modello dati di base — **Committato** (`9595cee`, cleanup `99b5a8f`)
 - [x] M3 — CRUD Mock Route statiche e Gateway happy path — **Committato**
 - [x] M4 — Group, Tag, ricerca e filtri, enable/disable — **Committato** (mockme-9e)
-- [ ] M5 — Concorrenza ottimistica
+- [ ] M5 — Concorrenza ottimistica — **In corso** (mockme-9e)
 - [ ] M6 — Motore di esecuzione sandboxed delle Dynamic Rules
 - [ ] M7 — Risoluzione placeholder nel Gateway
 - [ ] M8 — Route Editor completo (tabs + Monaco)
