@@ -26,7 +26,7 @@ Questo file è la fonte di verità per riprendere il lavoro autonomamente (dopo 
 - [x] M3 — CRUD Mock Route statiche e Gateway happy path — **Committato**
 - [x] M4 — Group, Tag, ricerca e filtri, enable/disable — **Committato** (mockme-9e)
 - [x] M5 — Concorrenza ottimistica — **Committato** (mockme-9e)
-- [ ] M6 — Motore di esecuzione sandboxed delle Dynamic Rules
+- [ ] M6 — Motore di esecuzione sandboxed delle Dynamic Rules — **In corso** (mockme-9e: mockme-08 non è mai ricomparsa, procedo io come previsto)
 - [ ] M7 — Risoluzione placeholder nel Gateway
 - [ ] M8 — Route Editor completo (tabs + Monaco)
 - [ ] M9 — Tester integrato
