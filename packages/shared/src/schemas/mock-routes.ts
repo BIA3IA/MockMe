@@ -12,6 +12,8 @@
  */
 import { z } from "zod";
 
+import { expectedVersionSchema } from "./concurrency.js";
+
 /**
  * Unica fonte di verità per i method HTTP supportati: aggiungere HEAD/OPTIONS
  * in futuro richiede toccare solo questo array (vedi docs/roadmap.md,
@@ -59,8 +61,11 @@ export type CreateMockRouteRequest = z.infer<typeof createMockRouteRequestSchema
  * significa "non modificare", non "ripristina il default" — per questo non è
  * definito come `.partial()` di `createMockRouteRequestSchema`, che avrebbe
  * reso più ambigua l'interazione con i `.default(...)` dei singoli campi).
- * Nessun controllo di concorrenza ottimistica sulla `version` in questo
- * milestone (arriva in M5): il campo non è esposto qui.
+ *
+ * `expectedVersion` (Milestone 5, FR-21) è l'unico campo **obbligatorio**: è
+ * la `version` che il client crede corrente, usata dal DB come guardia
+ * atomica dell'update (vedi ./concurrency.ts per la motivazione di non
+ * renderlo opzionale né dotato di default).
  *
  * `tagIds` segue la stessa convenzione "assente = non modificare" degli
  * altri campi: un array esplicito (anche vuoto `[]`) sostituisce l'intero
@@ -68,6 +73,7 @@ export type CreateMockRouteRequest = z.infer<typeof createMockRouteRequestSchema
  * invariate.
  */
 export const updateMockRouteRequestSchema = z.object({
+  expectedVersion: expectedVersionSchema,
   method: httpMethodSchema.optional(),
   path: mockRoutePathSchema.optional(),
   name: z.string().trim().min(1, "Il nome non può essere vuoto.").nullable().optional(),

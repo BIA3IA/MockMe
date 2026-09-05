@@ -4,9 +4,10 @@
  * contracts", e docs/product-spec.md, FR-02..FR-07, FR-14..FR-17.
  *
  * Dynamic Rules non fanno parte di questo milestone (arrivano in M6/M7).
- * Nessun controllo di concorrenza ottimistica bloccante sulla `version`
- * (arriva in M5): `version` viene comunque incrementata ad ogni update
- * riuscito, così M5 non dovrà toccare di nuovo questo file.
+ *
+ * A partire dal Milestone 5 la `PATCH` applica la concorrenza ottimistica
+ * (FR-21): il client invia `expectedVersion` e l'update è condizionato
+ * atomicamente su di essa a livello DB (vedi ./optimistic-update.ts).
  *
  * Nota RPC: tutte le route sono registrate incatenando le chiamate
  * direttamente sull'istanza, come richiesto da Hono per un'inferenza
@@ -31,6 +32,7 @@ import { groups, mockRouteTags, mockRoutes, tags } from "../db/schema.js";
 import { rebuildRouterCache } from "../runtime/router-cache.js";
 import type { AuthVariables } from "./auth-middleware.js";
 import { errorResponse } from "./errors.js";
+import { staleVersionResponse, updateWithVersionCheck } from "./optimistic-update.js";
 
 type MockRouteRow = InferSelectModel<typeof mockRoutes> & { groupName?: string | null };
 
@@ -365,9 +367,25 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
       const input = c.req.valid("json");
       const user = c.get("user");
 
+      // Questa lettura NON decide se scrivere (lo decide la guardia atomica
+      // `WHERE id = $1 AND version = $2` in `updateWithVersionCheck`): serve
+      // solo a risolvere i campi omessi dall'update parziale (`method`/`path`/
+      // `enabled` correnti) per la verifica di unicità e per conoscere
+      // l'environment della route.
       const [existing] = await db.select().from(mockRoutes).where(eq(mockRoutes.id, id)).limit(1);
       if (!existing) {
         return errorResponse(c, 404, "MOCK_ROUTE_NOT_FOUND", MOCK_ROUTE_NOT_FOUND_MESSAGE);
+      }
+
+      // Fail-fast: se la versione attesa è già superata al momento della
+      // lettura, il conflitto è certo (`version` è monotona crescente, non può
+      // tornare indietro) e va segnalato come tale invece di essere mascherato
+      // da un errore di validazione derivato da uno stato che il client non
+      // conosce più. Non è la guardia di concorrenza — quella resta la `WHERE`
+      // atomica qui sotto, che copre la finestra tra questa lettura e la
+      // scrittura — è solo un rifiuto anticipato, mai un permesso di scrivere.
+      if (existing.version !== input.expectedVersion) {
+        return staleVersionResponse(c, existing.version);
       }
 
       const nextMethod = input.method ?? existing.method;
@@ -398,9 +416,16 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
       }
 
       try {
-        const [updated] = await db
-          .update(mockRoutes)
-          .set({
+        // Concorrenza ottimistica (M5, FR-21): l'update è condizionato
+        // atomicamente sulla `version` attesa dal client — se un'altra
+        // richiesta ha scritto nel frattempo, zero righe aggiornate e nessuna
+        // sovrascrittura silenziosa (vedi ./optimistic-update.ts).
+        const outcome = await updateWithVersionCheck({
+          table: mockRoutes,
+          id,
+          expectedVersion: input.expectedVersion,
+          updatedBy: user.id,
+          set: {
             ...(input.method !== undefined ? { method: input.method } : {}),
             ...(input.path !== undefined ? { path: input.path } : {}),
             ...(input.name !== undefined ? { name: input.name } : {}),
@@ -413,12 +438,17 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
               : {}),
             ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
             ...(input.groupId !== undefined ? { groupId: input.groupId } : {}),
-            version: existing.version + 1,
-            updatedBy: user.id,
-            updatedAt: new Date(),
-          })
-          .where(eq(mockRoutes.id, id))
-          .returning();
+          },
+        });
+
+        if (outcome.status === "notFound") {
+          // Route cancellata tra la lettura qui sopra e l'update.
+          return errorResponse(c, 404, "MOCK_ROUTE_NOT_FOUND", MOCK_ROUTE_NOT_FOUND_MESSAGE);
+        }
+        if (outcome.status === "stale") {
+          return staleVersionResponse(c, outcome.currentVersion);
+        }
+        const updated = outcome.row;
 
         if (input.tagIds !== undefined) {
           await syncMockRouteTags(updated.id, input.tagIds);

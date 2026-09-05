@@ -47,6 +47,8 @@ interface MockRouteBody {
     groupId: string | null;
     groupName: string | null;
     tagIds: string[];
+    /** Necessaria per `expectedVersion` sugli update (M5, FR-21). */
+    version: number;
   };
 }
 
@@ -167,10 +169,15 @@ describe.skipIf(!dbAvailable)(
       expect(new Set(createBody.mockRoute.tagIds)).toEqual(new Set([tagA, tagB]));
 
       // Replace the set: drop B, keep A, add C.
+      // `expectedVersion` è obbligatorio dal M5: qui è sempre la `version`
+      // restituita dalla risposta precedente (nessun conflitto atteso).
       const updateRes = await authedRequest(`/mock-routes/${routeId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ tagIds: [tagA, tagC] }),
+        body: JSON.stringify({
+          expectedVersion: createBody.mockRoute.version,
+          tagIds: [tagA, tagC],
+        }),
       });
       expect(updateRes.status).toBe(200);
       const updateBody = (await updateRes.json()) as MockRouteBody;
@@ -180,7 +187,10 @@ describe.skipIf(!dbAvailable)(
       const untouchedRes = await authedRequest(`/mock-routes/${routeId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: "renamed, tags untouched" }),
+        body: JSON.stringify({
+          expectedVersion: updateBody.mockRoute.version,
+          name: "renamed, tags untouched",
+        }),
       });
       const untouchedBody = (await untouchedRes.json()) as MockRouteBody;
       expect(new Set(untouchedBody.mockRoute.tagIds)).toEqual(new Set([tagA, tagC]));
@@ -189,7 +199,7 @@ describe.skipIf(!dbAvailable)(
       const clearedRes = await authedRequest(`/mock-routes/${routeId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ tagIds: [] }),
+        body: JSON.stringify({ expectedVersion: untouchedBody.mockRoute.version, tagIds: [] }),
       });
       const clearedBody = (await clearedRes.json()) as MockRouteBody;
       expect(clearedBody.mockRoute.tagIds).toEqual([]);

@@ -3,8 +3,14 @@
  * Milestone 4 con i filtri combinabili di FR-15): nessuna cache client
  * sofisticata (niente TanStack Query ancora), solo `useState`/`useCallback`
  * coerenti con `useCurrentUser` (M2).
+ *
+ * Dal Milestone 5 ogni `PATCH` deve includere `expectedVersion` (la `version`
+ * della route come il client l'ha caricata) e gli errori delle mutazioni
+ * espongono il `code` della forma errore standard, così il chiamante può
+ * distinguere `STALE_VERSION` (conflitto → banner + ricarica) dagli altri.
  */
 import { useCallback, useEffect, useState } from "react";
+import { staleVersionDetailsSchema } from "@mockme/shared";
 import type {
   CreateMockRouteRequest,
   HttpMethod,
@@ -22,9 +28,35 @@ function isApiErrorLike(body: unknown): body is ApiErrorLike {
   return typeof body === "object" && body !== null && "error" in body;
 }
 
-async function extractErrorMessage(res: Response, fallback: string): Promise<string> {
+/**
+ * Esito di una mutazione: in caso di errore riporta anche il `code` della
+ * forma errore standard, così il chiamante può reagire in modo specifico a
+ * `STALE_VERSION` (banner di conflitto) invece di mostrare un messaggio
+ * generico. `currentVersion` è presente solo per `STALE_VERSION`
+ * (`details.currentVersion`, vedi docs/technical-spec.md).
+ */
+export type MutationResult =
+  { ok: true } | { ok: false; code: string; message: string; currentVersion?: number };
+
+async function extractError(
+  res: Response,
+  fallback: string,
+): Promise<{ ok: false; code: string; message: string; currentVersion?: number }> {
   const body: unknown = await res.json().catch(() => null);
-  return isApiErrorLike(body) ? body.error.message : fallback;
+  if (!isApiErrorLike(body)) {
+    return { ok: false, code: "UNKNOWN_ERROR", message: fallback };
+  }
+  const parsedDetails = staleVersionDetailsSchema.safeParse(body.error.details);
+  return {
+    ok: false,
+    code: body.error.code,
+    message: body.error.message,
+    ...(parsedDetails.success ? { currentVersion: parsedDetails.data.currentVersion } : {}),
+  };
+}
+
+async function extractErrorMessage(res: Response, fallback: string): Promise<string> {
+  return (await extractError(res, fallback)).message;
 }
 
 /**
@@ -56,14 +88,9 @@ export interface UseMockRoutesResult {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
-  createMockRoute: (
-    input: CreateMockRouteRequest,
-  ) => Promise<{ ok: true } | { ok: false; message: string }>;
-  updateMockRoute: (
-    id: string,
-    input: UpdateMockRouteRequest,
-  ) => Promise<{ ok: true } | { ok: false; message: string }>;
-  deleteMockRoute: (id: string) => Promise<{ ok: true } | { ok: false; message: string }>;
+  createMockRoute: (input: CreateMockRouteRequest) => Promise<MutationResult>;
+  updateMockRoute: (id: string, input: UpdateMockRouteRequest) => Promise<MutationResult>;
+  deleteMockRoute: (id: string) => Promise<MutationResult>;
 }
 
 export function useMockRoutes(filters: MockRouteFilters = {}): UseMockRoutesResult {
@@ -100,13 +127,10 @@ export function useMockRoutes(filters: MockRouteFilters = {}): UseMockRoutesResu
   }, [refresh]);
 
   const createMockRoute = useCallback(
-    async (input: CreateMockRouteRequest) => {
+    async (input: CreateMockRouteRequest): Promise<MutationResult> => {
       const res = await apiClient["mock-routes"].$post({ json: input });
       if (!res.ok) {
-        return {
-          ok: false as const,
-          message: await extractErrorMessage(res, "Creazione non riuscita."),
-        };
+        return extractError(res, "Creazione non riuscita.");
       }
       await refresh();
       return { ok: true as const };
@@ -115,13 +139,10 @@ export function useMockRoutes(filters: MockRouteFilters = {}): UseMockRoutesResu
   );
 
   const updateMockRoute = useCallback(
-    async (id: string, input: UpdateMockRouteRequest) => {
+    async (id: string, input: UpdateMockRouteRequest): Promise<MutationResult> => {
       const res = await apiClient["mock-routes"][":id"].$patch({ param: { id }, json: input });
       if (!res.ok) {
-        return {
-          ok: false as const,
-          message: await extractErrorMessage(res, "Aggiornamento non riuscito."),
-        };
+        return extractError(res, "Aggiornamento non riuscito.");
       }
       await refresh();
       return { ok: true as const };
@@ -130,13 +151,10 @@ export function useMockRoutes(filters: MockRouteFilters = {}): UseMockRoutesResu
   );
 
   const deleteMockRoute = useCallback(
-    async (id: string) => {
+    async (id: string): Promise<MutationResult> => {
       const res = await apiClient["mock-routes"][":id"].$delete({ param: { id } });
       if (!res.ok) {
-        return {
-          ok: false as const,
-          message: await extractErrorMessage(res, "Eliminazione non riuscita."),
-        };
+        return extractError(res, "Eliminazione non riuscita.");
       }
       await refresh();
       return { ok: true as const };

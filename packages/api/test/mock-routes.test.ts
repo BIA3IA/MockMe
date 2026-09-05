@@ -225,10 +225,12 @@ describe.skipIf(!dbAvailable)("mock-routes CRUD + Mock Gateway (richiede Postgre
     const beforeRes = await gatewayRoutes.request(patchTestPath);
     expect(beforeRes.status).toBe(200);
 
+    // `expectedVersion` è obbligatorio dal M5 (FR-21): qui coincide con la
+    // versione appena restituita dalla create, nessun conflitto atteso.
     const patchRes = await authedRequest(`/mock-routes/${createBody.mockRoute.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ enabled: false }),
+      body: JSON.stringify({ expectedVersion: createBody.mockRoute.version, enabled: false }),
     });
     expect(patchRes.status).toBe(200);
     const patchBody = (await patchRes.json()) as MockRouteResponseBody;

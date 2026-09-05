@@ -4,9 +4,21 @@
  * + form di creazione/modifica basilare. Toggle enable/disable e delete
  * inline nella lista per verificare rapidamente l'invalidazione della
  * router-cache lato Gateway (comportamento invariato da M3).
+ *
+ * Dal Milestone 5 (FR-21) ogni update invia `expectedVersion` e un
+ * `409 STALE_VERSION` non è più un errore generico: mostra un banner di
+ * conflitto dedicato con azione "Ricarica", che rifetcha lo stato corrente e
+ * rimonta l'editor (la `key` del form include la `version`), scartando le
+ * modifiche locali non salvate.
  */
 import { useState, type ChangeEvent } from "react";
-import { HTTP_METHODS, type HttpMethod, type MockRoute } from "@mockme/shared";
+import {
+  HTTP_METHODS,
+  STALE_VERSION_ERROR_CODE,
+  type HttpMethod,
+  type MockRoute,
+  type UpdateMockRouteRequest,
+} from "@mockme/shared";
 
 import { useGroups } from "../organization/use-groups.js";
 import { useTags } from "../organization/use-tags.js";
@@ -22,6 +34,10 @@ export function MockRoutesPanel(): JSX.Element {
   const [enabled, setEnabled] = useState<"" | "true" | "false">("");
   const [q, setQ] = useState("");
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<{
+    routeId: string;
+    currentVersion: number | null;
+  } | null>(null);
 
   const filters: MockRouteFilters = {
     method: method === ANY_VALUE ? undefined : method,
@@ -31,16 +47,42 @@ export function MockRoutesPanel(): JSX.Element {
     q: q.trim() === "" ? undefined : q.trim(),
   };
 
-  const { mockRoutes, loading, error, createMockRoute, updateMockRoute, deleteMockRoute } =
+  const { mockRoutes, loading, error, refresh, createMockRoute, updateMockRoute, deleteMockRoute } =
     useMockRoutes(filters);
   const { groups } = useGroups();
   const { tags } = useTags();
 
   const editingRoute = mockRoutes.find((route) => route.id === editingRouteId) ?? null;
+  const conflictedRoute = conflict
+    ? (mockRoutes.find((route) => route.id === conflict.routeId) ?? null)
+    : null;
 
   function tagNamesFor(route: MockRoute): string {
     if (route.tagIds.length === 0) return "—";
     return route.tagIds.map((id) => tags.find((tag) => tag.id === id)?.name ?? id).join(", ");
+  }
+
+  /**
+   * Unico punto da cui passano tutti gli update della route: allega sempre
+   * `expectedVersion` (la `version` della route così com'è stata caricata) e
+   * traduce un `409 STALE_VERSION` in uno stato di conflitto mostrato
+   * all'utente, invece di un messaggio d'errore generico.
+   */
+  async function submitUpdate(
+    route: MockRoute,
+    input: Omit<UpdateMockRouteRequest, "expectedVersion">,
+  ) {
+    const result = await updateMockRoute(route.id, { ...input, expectedVersion: route.version });
+    if (!result.ok && result.code === STALE_VERSION_ERROR_CODE) {
+      setConflict({ routeId: route.id, currentVersion: result.currentVersion ?? null });
+    }
+    return result;
+  }
+
+  /** Scarta le modifiche locali non salvate e riparte dallo stato su server. */
+  async function reloadAfterConflict(): Promise<void> {
+    await refresh();
+    setConflict(null);
   }
 
   return (
@@ -118,6 +160,23 @@ export function MockRoutesPanel(): JSX.Element {
         </div>
       </fieldset>
 
+      {conflict && (
+        <div role="alert">
+          <p>
+            {conflictedRoute
+              ? `La route ${conflictedRoute.method} ${conflictedRoute.path} è stata modificata da qualcun altro`
+              : "Questa route è stata modificata da qualcun altro"}
+            {conflict.currentVersion !== null
+              ? ` (versione corrente: ${conflict.currentVersion})`
+              : ""}
+            : le tue modifiche non sono state salvate.
+          </p>
+          <button type="button" onClick={() => void reloadAfterConflict()}>
+            Ricarica la versione corrente (scarta le mie modifiche)
+          </button>
+        </div>
+      )}
+
       {loading && <p>Caricamento…</p>}
       {error && <p role="alert">{error}</p>}
       {!loading && mockRoutes.length === 0 && (
@@ -152,11 +211,17 @@ export function MockRoutesPanel(): JSX.Element {
                 <td>
                   <button
                     type="button"
-                    onClick={() => void updateMockRoute(route.id, { enabled: !route.enabled })}
+                    onClick={() => void submitUpdate(route, { enabled: !route.enabled })}
                   >
                     {route.enabled ? "Disabilita" : "Abilita"}
                   </button>
-                  <button type="button" onClick={() => setEditingRouteId(route.id)}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConflict(null);
+                      setEditingRouteId(route.id);
+                    }}
+                  >
                     Modifica
                   </button>
                   <button type="button" onClick={() => void deleteMockRoute(route.id)}>
@@ -171,18 +236,26 @@ export function MockRoutesPanel(): JSX.Element {
 
       {editingRoute ? (
         <MockRouteForm
-          key={editingRoute.id}
+          // La `version` fa parte della `key`: quando "Ricarica" (o qualunque
+          // altro refresh) porta una versione diversa dal server, il form
+          // viene rimontato sui valori correnti, scartando le modifiche
+          // locali non salvate — il comportamento richiesto dal flow
+          // "Modifica concorrente" del product-spec.
+          key={`${editingRoute.id}:${editingRoute.version}`}
           groups={groups}
           tags={tags}
           initialValue={editingRoute}
           onSubmit={async (input) => {
-            const result = await updateMockRoute(editingRoute.id, input);
+            const result = await submitUpdate(editingRoute, input);
             if (result.ok) {
               setEditingRouteId(null);
             }
             return result;
           }}
-          onCancel={() => setEditingRouteId(null)}
+          onCancel={() => {
+            setConflict(null);
+            setEditingRouteId(null);
+          }}
         />
       ) : (
         <MockRouteForm groups={groups} tags={tags} onSubmit={createMockRoute} />
