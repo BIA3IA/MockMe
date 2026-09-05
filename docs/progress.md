@@ -27,7 +27,7 @@ Questo file è la fonte di verità per riprendere il lavoro autonomamente (dopo 
 - [x] M4 — Group, Tag, ricerca e filtri, enable/disable — **Committato** (mockme-9e)
 - [x] M5 — Concorrenza ottimistica — **Committato** (mockme-9e)
 - [x] M6 — Motore di esecuzione sandboxed delle Dynamic Rules — **Committato** (mockme-9e)
-- [ ] M7 — Risoluzione placeholder nel Gateway
+- [ ] M7 — Risoluzione placeholder nel Gateway — **In corso** (mockme-9e)
 - [ ] M8 — Route Editor completo (tabs + Monaco)
 - [ ] M9 — Tester integrato
 
