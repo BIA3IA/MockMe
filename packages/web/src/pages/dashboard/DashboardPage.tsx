@@ -3,6 +3,7 @@ import type { PublicUser } from "@mockme/shared";
 import { apiClient } from "../../lib/api-client.js";
 import { OrganizationPanel } from "../organization/OrganizationPanel.js";
 import { MockRoutesPanel } from "../routes/MockRoutesPanel.js";
+import { DynamicRulesPanel } from "../rules/DynamicRulesPanel.js";
 
 export interface DashboardPageProps {
   user: PublicUser;
@@ -32,6 +33,7 @@ export function DashboardPage({ user, onLoggedOut }: DashboardPageProps): JSX.El
       </button>
       <OrganizationPanel />
       <MockRoutesPanel />
+      <DynamicRulesPanel />
     </main>
   );
 }

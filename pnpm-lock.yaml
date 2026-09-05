@@ -53,12 +53,21 @@ importers:
       drizzle-orm:
         specifier: ^0.38.3
         version: 0.38.4(@types/react@18.3.31)(postgres@3.4.9)(react@18.3.1)
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       hono:
         specifier: ^4.6.14
         version: 4.13.5
+      isolated-vm:
+        specifier: ^7.0.1
+        version: 7.0.1
       postgres:
         specifier: ^3.4.5
         version: 3.4.9
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
       zod:
         specifier: ^4.5.4
         version: 4.5.4
@@ -72,9 +81,6 @@ importers:
       tsx:
         specifier: ^4.19.2
         version: 4.23.13
-      typescript:
-        specifier: ^5.7.2
-        version: 5.9.3
       vitest:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@22.20.1)(jsdom@25.0.1(supports-color@8.1.1))(supports-color@8.1.1)(tsx@4.23.13)
@@ -1837,6 +1843,10 @@ packages:
   isexe@3.1.5:
     resolution: {integrity: sha512-6B3tLtFqtQS4ekarvLVMZ+X+VlvQekbe4taUkf/rhVO3d/h0M2rfARm/pXLcPEsjjMsFgrFgSrhQIxcSVrBz8w==}
     engines: {node: '>=18'}
+
+  isolated-vm@7.0.1:
+    resolution: {integrity: sha512-nBCQ1hXEaYKYJ79wwfhaF44ITOJC30Hw0wPEsFeNsdD3hdeKK7FW1SGMQYBUA+qasvkqdOazI+iBuq0lcbN/aw==}
+    engines: {node: '>=24.0.0'}
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -3808,6 +3818,10 @@ snapshots:
   isexe@2.0.0: {}
 
   isexe@3.1.5: {}
+
+  isolated-vm@7.0.1:
+    dependencies:
+      node-gyp-build: 4.8.4
 
   js-tokens@4.0.0: {}
 

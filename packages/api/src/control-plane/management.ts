@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 
 import { authMiddleware, type AuthVariables } from "./auth-middleware.js";
 import { authRoutes } from "./auth.js";
+import { dynamicRulesRoutes } from "./dynamic-rules.js";
 import { groupsRoutes } from "./groups.js";
 import { mockRoutesRoutes } from "./mock-routes.js";
 import { tagsRoutes } from "./tags.js";
@@ -11,9 +12,9 @@ import { tagsRoutes } from "./tags.js";
  * Management API (Control Plane).
  *
  * Router montato sotto il prefisso `/api` dall'entrypoint (`src/index.ts`).
- * Ospita autenticazione (Milestone 2), CRUD di MockRoute (Milestone 3) e, a
- * partire dal Milestone 4, CRUD di Group e Tag (DynamicRule arriva in M6,
- * vedi docs/technical-spec.md).
+ * Ospita autenticazione (Milestone 2), CRUD di MockRoute (Milestone 3), CRUD
+ * di Group e Tag (Milestone 4) e, a partire dal Milestone 6, CRUD di
+ * DynamicRule con compile-gate server-side (vedi docs/technical-spec.md).
  *
  * Nota RPC: tutte le route sono registrate incatenando le chiamate
  * direttamente sull'istanza (`.use().get().route()`), come richiesto da Hono
@@ -44,6 +45,7 @@ export const managementRoutes = new Hono<{ Variables: AuthVariables }>()
   .route("/auth", authRoutes)
   .route("/mock-routes", mockRoutesRoutes)
   .route("/groups", groupsRoutes)
-  .route("/tags", tagsRoutes);
+  .route("/tags", tagsRoutes)
+  .route("/dynamic-rules", dynamicRulesRoutes);
 
 export type ManagementAppType = typeof managementRoutes;
