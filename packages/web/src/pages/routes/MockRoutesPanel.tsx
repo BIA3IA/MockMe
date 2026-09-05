@@ -1,15 +1,17 @@
 /**
  * Superficie UI per le Mock Route: lista con ricerca/filtri combinabili
  * (method, Group, Tag, stato enabled/disabled, testo su path/nome — FR-15)
- * + form di creazione/modifica basilare. Toggle enable/disable e delete
- * inline nella lista per verificare rapidamente l'invalidazione della
- * router-cache lato Gateway (comportamento invariato da M3).
+ * + Route Editor completo a tab (General/Response/Dynamic Rules/Test,
+ * Milestone 8 — vedi ./editor/RouteEditor.tsx, che sostituisce il form
+ * minimale a campo unico di M3/M4). Toggle enable/disable e delete inline
+ * nella lista per verificare rapidamente l'invalidazione della router-cache
+ * lato Gateway (comportamento invariato da M3).
  *
  * Dal Milestone 5 (FR-21) ogni update invia `expectedVersion` e un
  * `409 STALE_VERSION` non è più un errore generico: mostra un banner di
  * conflitto dedicato con azione "Ricarica", che rifetcha lo stato corrente e
- * rimonta l'editor (la `key` del form include la `version`), scartando le
- * modifiche locali non salvate.
+ * rimonta l'editor (la `key` include la `version`), scartando le modifiche
+ * locali non salvate.
  */
 import { useState, type ChangeEvent } from "react";
 import {
@@ -22,7 +24,7 @@ import {
 
 import { useGroups } from "../organization/use-groups.js";
 import { useTags } from "../organization/use-tags.js";
-import { MockRouteForm } from "./MockRouteForm.js";
+import { RouteEditor } from "./editor/RouteEditor.js";
 import { useMockRoutes, type MockRouteFilters } from "./use-mock-routes.js";
 
 const ANY_VALUE = "";
@@ -235,9 +237,9 @@ export function MockRoutesPanel(): JSX.Element {
       )}
 
       {editingRoute ? (
-        <MockRouteForm
+        <RouteEditor
           // La `version` fa parte della `key`: quando "Ricarica" (o qualunque
-          // altro refresh) porta una versione diversa dal server, il form
+          // altro refresh) porta una versione diversa dal server, l'editor
           // viene rimontato sui valori correnti, scartando le modifiche
           // locali non salvate — il comportamento richiesto dal flow
           // "Modifica concorrente" del product-spec.
@@ -258,7 +260,7 @@ export function MockRoutesPanel(): JSX.Element {
           }}
         />
       ) : (
-        <MockRouteForm groups={groups} tags={tags} onSubmit={createMockRoute} />
+        <RouteEditor groups={groups} tags={tags} onSubmit={createMockRoute} />
       )}
     </section>
   );

@@ -1,135 +1,64 @@
 /**
- * UI minimale di gestione delle Dynamic Rule (Milestone 6): lista, creazione e
- * modifica con una semplice `<textarea>`, eliminazione, e visualizzazione della
- * diagnostica di compilazione restituita dal compile-gate server-side.
+ * UI di gestione delle Dynamic Rule. A partire dal Milestone 6: lista,
+ * creazione e modifica, eliminazione, e visualizzazione della diagnostica di
+ * compilazione restituita dal compile-gate server-side.
  *
- * Deliberatamente senza Monaco: l'editor completo con autocomplete e
- * diagnostica live arriva in M8 (docs/roadmap.md). Questo milestone dimostra il
- * **motore**, non l'esperienza di editing — la textarea basta a esercitare
- * l'intero percorso salvataggio → compile-gate → persistenza.
+ * A partire dal Milestone 8 (docs/roadmap.md): il sorgente è editato con
+ * Monaco (`DynamicRuleForm`, condiviso col tab "Dynamic Rules" del Route
+ * Editor — vedi packages/web/src/components/rule-editor/DynamicRuleForm.tsx)
+ * invece della `<textarea>` semplice di M6, e ogni rule mostra quali Mock
+ * Route la referenziano nel proprio `response_body_template`
+ * ("quali route usano questa rule", roadmap Milestone 8 task 4): uno scan
+ * client-side on-demand sulle route già caricate, nessun indice
+ * server-side — scelta esplicita per il volume atteso, vedi
+ * packages/web/src/lib/rule-placeholders.ts.
  */
-import { useState, type FormEvent } from "react";
-import type { DynamicRule, RuleDiagnostic } from "@mockme/shared";
+import { useState } from "react";
+import type { DynamicRule, MockRoute } from "@mockme/shared";
 
-import { useDynamicRules, type RuleMutationResult } from "./use-dynamic-rules.js";
+import { DynamicRuleForm } from "../../components/rule-editor/DynamicRuleForm.js";
+import { extractPlaceholderNames } from "../../lib/rule-placeholders.js";
+import { useMockRoutes } from "../routes/use-mock-routes.js";
+import { useDynamicRules } from "./use-dynamic-rules.js";
 
-const SOURCE_PLACEHOLDER = `// Il corpo di una funzione che riceve \`context\`.
-// Esempio: return context.request.params.id;
-return "valore";`;
-
-function DiagnosticsList({ diagnostics }: { diagnostics: RuleDiagnostic[] }): JSX.Element {
-  return (
-    <ul>
-      {diagnostics.map((diagnostic, index) => (
-        <li key={`${diagnostic.line}:${diagnostic.column}:${diagnostic.code}:${index}`}>
-          Riga {diagnostic.line}, colonna {diagnostic.column}: {diagnostic.message}
-        </li>
-      ))}
-    </ul>
+/** Route (di tutte, nessun filtro) che referenziano `{{ruleName}}` nel proprio body. */
+function routesUsingRule(routes: MockRoute[], ruleName: string): MockRoute[] {
+  return routes.filter((route) =>
+    extractPlaceholderNames(route.responseBodyTemplate).includes(ruleName),
   );
 }
 
-interface RuleFormProps {
-  /** Rule da modificare, oppure `null` per la creazione. */
-  rule: DynamicRule | null;
-  onSubmit: (name: string, sourceTs: string) => Promise<RuleMutationResult>;
-  onCancel?: () => void;
-  /** Ricarica lo stato dal server; usata per uscire da un conflitto di versione. */
-  onReload?: () => Promise<void>;
-}
-
-function RuleForm({ rule, onSubmit, onCancel, onReload }: RuleFormProps): JSX.Element {
-  const [name, setName] = useState(rule?.name ?? "");
-  const [sourceTs, setSourceTs] = useState(rule?.sourceTs ?? "");
-  const [failure, setFailure] = useState<RuleMutationResult | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    setFailure(null);
-    setSubmitting(true);
-    try {
-      const result = await onSubmit(name.trim(), sourceTs);
-      if (!result.ok) {
-        setFailure(result);
-        return;
-      }
-      if (!rule) {
-        setName("");
-        setSourceTs("");
-      }
-    } finally {
-      setSubmitting(false);
-    }
+function RuleUsage({ rule, routes }: { rule: DynamicRule; routes: MockRoute[] }): JSX.Element {
+  const usedBy = routesUsingRule(routes, rule.name);
+  if (usedBy.length === 0) {
+    return <p>Nessuna route referenzia ancora {`{{${rule.name}}}`}.</p>;
   }
-
   return (
-    <form onSubmit={(event) => void handleSubmit(event)}>
-      <div>
-        <label htmlFor={`rule-name-${rule?.id ?? "new"}`}>Nome</label>
-        <input
-          id={`rule-name-${rule?.id ?? "new"}`}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="authToken"
-        />
-      </div>
-      <div>
-        <label htmlFor={`rule-source-${rule?.id ?? "new"}`}>Sorgente TypeScript</label>
-        <textarea
-          id={`rule-source-${rule?.id ?? "new"}`}
-          value={sourceTs}
-          onChange={(event) => setSourceTs(event.target.value)}
-          placeholder={SOURCE_PLACEHOLDER}
-          rows={8}
-          spellCheck={false}
-        />
-      </div>
-
-      {failure && !failure.ok && failure.kind === "compile" && (
-        <div role="alert">
-          <p>{failure.message}</p>
-          <DiagnosticsList diagnostics={failure.diagnostics} />
-        </div>
-      )}
-      {failure && !failure.ok && failure.kind === "stale" && (
-        <div role="alert">
-          <p>
-            {failure.message}
-            {failure.currentVersion !== null && ` (versione corrente: ${failure.currentVersion})`}
-          </p>
-          {/*
-            Senza questa azione il conflitto sarebbe senza uscita: il form
-            continuerebbe a inviare la `expectedVersion` ormai superata e ogni
-            nuovo tentativo verrebbe rifiutato allo stesso modo. Ricaricare
-            rimonta il form (è keyed su `id:version`) sui valori del server,
-            stesso comportamento adottato per le Mock Route in M5.
-          */}
-          {onReload && (
-            <button type="button" onClick={() => void onReload()} disabled={submitting}>
-              Ricarica la versione corrente (scarta le mie modifiche)
-            </button>
-          )}
-        </div>
-      )}
-      {failure && !failure.ok && failure.kind === "other" && <p role="alert">{failure.message}</p>}
-
-      <button type="submit" disabled={submitting}>
-        {rule ? "Salva modifiche" : "Crea rule"}
-      </button>
-      {onCancel && (
-        <button type="button" onClick={onCancel} disabled={submitting}>
-          Annulla
-        </button>
-      )}
-    </form>
+    <div>
+      <p>Route che usano questa rule ({usedBy.length}):</p>
+      <ul>
+        {usedBy.map((route) => (
+          <li key={route.id}>
+            <code>
+              {route.method} {route.path}
+            </code>
+            {route.name ? ` — ${route.name}` : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
 export function DynamicRulesPanel(): JSX.Element {
   const { dynamicRules, loading, error, refresh, createRule, updateRule, deleteRule } =
     useDynamicRules();
+  // Nessun filtro: serve l'intero insieme di route per lo scan "quali route
+  // usano questa rule" qui sotto, non solo il sottoinsieme che la dashboard
+  // sta mostrando in un dato momento.
+  const { mockRoutes } = useMockRoutes();
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showUsageId, setShowUsageId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
 
   const editingRule = dynamicRules.find((rule) => rule.id === editingId) ?? null;
@@ -151,6 +80,9 @@ export function DynamicRulesPanel(): JSX.Element {
         Il sorgente è il corpo di una funzione che riceve <code>context</code> (sono disponibili
         anche gli alias <code>request</code> e <code>timestamp</code>) e restituisce il valore che
         sostituirà il placeholder <code>{"{{nome}}"}</code> nel body di una risposta.
+        L&apos;autocomplete e la diagnostica dell&apos;editor sono forniti dal language service
+        TypeScript integrato in Monaco (nessuna chiamata di rete): il vero controllo che decide se
+        una rule può essere salvata resta il compile-gate del server.
       </p>
 
       {loading && <p>Caricamento…</p>}
@@ -158,7 +90,7 @@ export function DynamicRulesPanel(): JSX.Element {
       {listError && <p role="alert">{listError}</p>}
 
       <h3>Nuova rule</h3>
-      <RuleForm rule={null} onSubmit={(name, sourceTs) => createRule({ name, sourceTs })} />
+      <DynamicRuleForm rule={null} onSubmit={(name, sourceTs) => createRule({ name, sourceTs })} />
 
       <h3>Rule esistenti ({dynamicRules.length})</h3>
       {dynamicRules.length === 0 && !loading && <p>Nessuna dynamic rule definita.</p>}
@@ -175,11 +107,18 @@ export function DynamicRulesPanel(): JSX.Element {
             <button type="button" onClick={() => void handleDelete(rule.id)}>
               Elimina
             </button>
+            <button
+              type="button"
+              onClick={() => setShowUsageId(showUsageId === rule.id ? null : rule.id)}
+            >
+              {showUsageId === rule.id ? "Nascondi utilizzo" : "Chi usa questa rule?"}
+            </button>
+            {showUsageId === rule.id && <RuleUsage rule={rule} routes={mockRoutes} />}
             {editingId === rule.id && editingRule && (
               // `key` sulla coppia id:version: dopo un salvataggio riuscito (o
               // un reload che scopre una versione più recente) il form viene
               // rimontato sui valori del server, come per le Mock Route in M5.
-              <RuleForm
+              <DynamicRuleForm
                 key={`${editingRule.id}:${editingRule.version}`}
                 rule={editingRule}
                 onSubmit={(name, sourceTs) =>

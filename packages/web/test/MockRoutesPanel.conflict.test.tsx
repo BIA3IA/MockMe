@@ -14,6 +14,15 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// `MockRoutesPanel` monta il Route Editor di Milestone 8
+// (`./editor/RouteEditor.js`), che importa `@monaco-editor/react` e il
+// bootstrap Monaco (`src/lib/monaco-setup.ts`, side-effect a livello di
+// modulo su `monaco-editor` reale, incompatibile con jsdom — vedi lo stesso
+// commento in test/App.test.tsx). Questo test verifica solo il banner di
+// conflitto di versione (M5), non ha nulla a che fare con Monaco.
+vi.mock("@monaco-editor/react", () => import("./mocks/MonacoEditorMock.js"));
+vi.mock("../src/lib/monaco-setup.js", () => ({}));
+
 import { MockRoutesPanel } from "../src/pages/routes/MockRoutesPanel.js";
 
 const ROUTE_ID = "11111111-1111-4111-8111-111111111111";
@@ -73,6 +82,13 @@ beforeEach(() => {
 
     if (url.pathname === "/api/groups") return json({ groups: [] });
     if (url.pathname === "/api/tags") return json({ tags: [] });
+    // Il Route Editor (M8) ha una propria `useDynamicRules()` per il tab
+    // "Dynamic Rules": non centrale per questo test di conflitto di
+    // versione, ma va comunque gestita perché il componente la richiede al
+    // mount.
+    if (url.pathname === "/api/dynamic-rules" && method === "GET") {
+      return json({ dynamicRules: [] });
+    }
     if (url.pathname === "/api/mock-routes" && method === "GET") {
       return json({ mockRoutes: [serverRoute] });
     }

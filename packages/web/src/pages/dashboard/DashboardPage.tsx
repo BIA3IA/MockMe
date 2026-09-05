@@ -13,8 +13,9 @@ export interface DashboardPageProps {
 /**
  * Pagina protetta: ospita la gestione di Group/Tag (`OrganizationPanel`,
  * Milestone 4) e la lista/creazione/modifica di Mock Route con ricerca e
- * filtri combinabili (`MockRoutesPanel`). L'editor completo con tab arriva
- * nel Milestone 8, vedi docs/roadmap.md.
+ * filtri combinabili (`MockRoutesPanel`, che dal Milestone 8 usa il Route
+ * Editor completo a tab — General/Response/Dynamic Rules/Test — con Monaco
+ * per il sorgente delle rule, vedi docs/roadmap.md).
  */
 export function DashboardPage({ user, onLoggedOut }: DashboardPageProps): JSX.Element {
   async function handleLogout(): Promise<void> {
