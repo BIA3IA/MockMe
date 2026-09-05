@@ -71,13 +71,31 @@ describe("buildGatewayRouter", () => {
     expect(text).toBe("");
   });
 
-  it("returns literal placeholders in the body unresolved (no {{name}} resolution in this milestone)", async () => {
+  // Dal Milestone 7 un placeholder non è più testo letterale: se non esiste
+  // una rule con quel nome nello snapshot passato al router, la richiesta
+  // fallisce in modo controllato invece di servire `{{username}}` a un client
+  // (docs/technical-spec.md, "Failure and recovery behavior").
+  it("does not leave a literal placeholder in the body when no rule matches the name", async () => {
     const router = buildGatewayRouter([
       route({ responseBodyTemplate: { greeting: "Hello {{username}}" } }),
     ]);
 
     const res = await router.request("/health");
-    expect(await res.json()).toEqual({ greeting: "Hello {{username}}" });
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: { code: string; details: { ruleName: string } } };
+    expect(body.error.code).toBe("UNKNOWN_RULE");
+    expect(body.error.details.ruleName).toBe("username");
+  });
+
+  it("resolves placeholders when the rule source snapshot contains the referenced rule", async () => {
+    const router = buildGatewayRouter(
+      [route({ path: "/users/:id", responseBodyTemplate: { id: "{{userId}}" } })],
+      new Map([["userId", "return Number(request.params.id);"]]),
+    );
+
+    const res = await router.request("/users/42");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: 42 });
   });
 
   it("returns Hono's default 404 when no route matches at all", async () => {

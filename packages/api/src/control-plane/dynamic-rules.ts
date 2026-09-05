@@ -14,10 +14,15 @@
  *    decisione "scrivo o no" resta una singola `UPDATE ... WHERE version = $n`
  *    presa dal database, non una select-poi-update in JS.
  *
- * Questo milestone si ferma qui deliberatamente: le rule sono create,
- * validate ed eseguibili in isolamento, ma **non** ancora collegate al
- * Gateway — la risoluzione dei placeholder `{{name}}` nel body delle risposte
- * arriva in M7 (docs/roadmap.md).
+ * Dal Milestone 7 le rule sono collegate al Gateway: il body di una Mock Route
+ * può referenziarle con `{{name}}` (FR-09). Ne discende una terza invariante:
+ *
+ * 3. **Invalidazione della cache derivata.** Il Gateway serve i sorgenti delle
+ *    rule da uno snapshot in memoria (vedi ../runtime/router-cache.ts), quindi
+ *    ogni mutazione qui deve chiamare `rebuildRouterCache()` dopo il commit e
+ *    prima di rispondere con successo — esattamente come già fanno le Mock
+ *    Route dal Milestone 3. Senza questa chiamata una rule modificata
+ *    continuerebbe a essere eseguita nella versione precedente.
  *
  * Nota RPC: tutte le route sono registrate incatenando le chiamate
  * direttamente sull'istanza, come richiesto da Hono per un'inferenza corretta
@@ -41,6 +46,7 @@ import {
 import { db } from "../db/client.js";
 import { getEnvironmentId } from "../db/environment.js";
 import { dynamicRules } from "../db/schema.js";
+import { rebuildRouterCache } from "../runtime/router-cache.js";
 import { validateRuleSource } from "../runtime/rule-executor.js";
 import type { AuthVariables } from "./auth-middleware.js";
 import { errorResponse } from "./errors.js";
@@ -159,6 +165,11 @@ export const dynamicRulesRoutes = new Hono<{ Variables: AuthVariables }>()
           })
           .returning();
 
+        // Invalidazione DOPO il commit, PRIMA di rispondere: il Gateway deve
+        // poter risolvere `{{name}}` con questa rule già dalla richiesta
+        // successiva (M7).
+        await rebuildRouterCache();
+
         return c.json({ dynamicRule: serializeDynamicRule(created) }, 201);
       } catch (error) {
         if (isUniqueViolation(error)) {
@@ -275,6 +286,8 @@ export const dynamicRulesRoutes = new Hono<{ Variables: AuthVariables }>()
           return staleVersionResponse(c, outcome.currentVersion);
         }
 
+        await rebuildRouterCache();
+
         return c.json({ dynamicRule: serializeDynamicRule(outcome.row) });
       } catch (error) {
         if (isUniqueViolation(error)) {
@@ -303,6 +316,12 @@ export const dynamicRulesRoutes = new Hono<{ Variables: AuthVariables }>()
       if (deleted.length === 0) {
         return errorResponse(c, 404, "DYNAMIC_RULE_NOT_FOUND", DYNAMIC_RULE_NOT_FOUND_MESSAGE);
       }
+
+      // Una route che referenzia questa rule non deve continuare a vederla
+      // risolta: dopo l'invalidazione il suo placeholder diventa un
+      // `UNKNOWN_RULE` esplicito (M7).
+      await rebuildRouterCache();
+
       return c.body(null, 204);
     },
   );
