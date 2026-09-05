@@ -1,6 +1,7 @@
 import type { PublicUser } from "@mockme/shared";
 
 import { apiClient } from "../../lib/api-client.js";
+import { OrganizationPanel } from "../organization/OrganizationPanel.js";
 import { MockRoutesPanel } from "../routes/MockRoutesPanel.js";
 
 export interface DashboardPageProps {
@@ -9,10 +10,10 @@ export interface DashboardPageProps {
 }
 
 /**
- * Pagina protetta: a partire dal Milestone 3 ospita la lista/creazione di
- * Mock Route (`MockRoutesPanel`). Group/Tag, ricerca/filtri e l'editor
- * completo con tab arrivano nei milestone successivi (M4/M8), vedi
- * docs/roadmap.md.
+ * Pagina protetta: ospita la gestione di Group/Tag (`OrganizationPanel`,
+ * Milestone 4) e la lista/creazione/modifica di Mock Route con ricerca e
+ * filtri combinabili (`MockRoutesPanel`). L'editor completo con tab arriva
+ * nel Milestone 8, vedi docs/roadmap.md.
  */
 export function DashboardPage({ user, onLoggedOut }: DashboardPageProps): JSX.Element {
   async function handleLogout(): Promise<void> {
@@ -29,6 +30,7 @@ export function DashboardPage({ user, onLoggedOut }: DashboardPageProps): JSX.El
       <button type="button" onClick={() => void handleLogout()}>
         Esci
       </button>
+      <OrganizationPanel />
       <MockRoutesPanel />
     </main>
   );

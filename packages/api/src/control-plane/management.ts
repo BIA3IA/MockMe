@@ -3,14 +3,17 @@ import { cors } from "hono/cors";
 
 import { authMiddleware, type AuthVariables } from "./auth-middleware.js";
 import { authRoutes } from "./auth.js";
+import { groupsRoutes } from "./groups.js";
 import { mockRoutesRoutes } from "./mock-routes.js";
+import { tagsRoutes } from "./tags.js";
 
 /**
  * Management API (Control Plane).
  *
  * Router montato sotto il prefisso `/api` dall'entrypoint (`src/index.ts`).
- * Ospita autenticazione (Milestone 2) e, a partire dal Milestone 3, CRUD di
- * MockRoute (Group, Tag, DynamicRule arrivano in M4/M6, vedi docs/technical-spec.md).
+ * Ospita autenticazione (Milestone 2), CRUD di MockRoute (Milestone 3) e, a
+ * partire dal Milestone 4, CRUD di Group e Tag (DynamicRule arriva in M6,
+ * vedi docs/technical-spec.md).
  *
  * Nota RPC: tutte le route sono registrate incatenando le chiamate
  * direttamente sull'istanza (`.use().get().route()`), come richiesto da Hono
@@ -39,6 +42,8 @@ export const managementRoutes = new Hono<{ Variables: AuthVariables }>()
   .use("*", authMiddleware)
   .get("/health", (c) => c.json({ status: "ok" as const }))
   .route("/auth", authRoutes)
-  .route("/mock-routes", mockRoutesRoutes);
+  .route("/mock-routes", mockRoutesRoutes)
+  .route("/groups", groupsRoutes)
+  .route("/tags", tagsRoutes);
 
 export type ManagementAppType = typeof managementRoutes;

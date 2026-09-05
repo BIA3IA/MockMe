@@ -1,42 +1,46 @@
 /**
- * CRUD di Mock Route (Milestone 3). Vedi docs/technical-spec.md, sezione
- * "Interfaces and contracts", e docs/product-spec.md, FR-02..FR-07.
+ * CRUD di Mock Route (Milestone 3, esteso in Milestone 4 con Group/Tag e
+ * ricerca/filtri). Vedi docs/technical-spec.md, sezione "Interfaces and
+ * contracts", e docs/product-spec.md, FR-02..FR-07, FR-14..FR-17.
  *
- * Group/Tag e Dynamic Rules non fanno parte di questo milestone (arrivano in
- * M4/M6/M7). Nessun controllo di concorrenza ottimistica bloccante sulla
- * `version` (arriva in M5): `version` viene comunque incrementata ad ogni
- * update riuscito, così M5 non dovrà toccare di nuovo questo file.
+ * Dynamic Rules non fanno parte di questo milestone (arrivano in M6/M7).
+ * Nessun controllo di concorrenza ottimistica bloccante sulla `version`
+ * (arriva in M5): `version` viene comunque incrementata ad ogni update
+ * riuscito, così M5 non dovrà toccare di nuovo questo file.
  *
  * Nota RPC: tutte le route sono registrate incatenando le chiamate
  * direttamente sull'istanza, come richiesto da Hono per un'inferenza
  * corretta di `AppType` (vedi packages/api/src/control-plane/management.ts).
  */
-import { and, eq, ne } from "drizzle-orm";
-import type { InferSelectModel } from "drizzle-orm";
+import { and, eq, getTableColumns, ilike, inArray, ne, or } from "drizzle-orm";
+import type { InferSelectModel, SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import {
   createMockRouteRequestSchema,
+  listMockRoutesQuerySchema,
   updateMockRouteRequestSchema,
   type MockRoute,
 } from "@mockme/shared";
 
 import { db } from "../db/client.js";
 import { getEnvironmentId } from "../db/environment.js";
-import { mockRoutes } from "../db/schema.js";
+import { groups, mockRouteTags, mockRoutes, tags } from "../db/schema.js";
 import { rebuildRouterCache } from "../runtime/router-cache.js";
 import type { AuthVariables } from "./auth-middleware.js";
 import { errorResponse } from "./errors.js";
 
-type MockRouteRow = InferSelectModel<typeof mockRoutes>;
+type MockRouteRow = InferSelectModel<typeof mockRoutes> & { groupName?: string | null };
 
 const idParamSchema = z.object({ id: z.string().uuid("Id non valido.") });
 
 const DUPLICATE_ACTIVE_ROUTE_MESSAGE =
   "Esiste già una route attiva con lo stesso method e path in questo environment.";
 const MOCK_ROUTE_NOT_FOUND_MESSAGE = "Mock route non trovata.";
+const INVALID_GROUP_MESSAGE = "Il group indicato non esiste in questo environment.";
+const INVALID_TAGS_MESSAGE = "Uno o più tag indicati non esistono in questo environment.";
 
 /**
  * Codice Postgres per violazione di vincolo di unicità (usato anche da
@@ -84,7 +88,67 @@ async function findActiveDuplicate(
   return existing ?? null;
 }
 
-function serializeMockRoute(row: MockRouteRow): MockRoute {
+/**
+ * Verifica che il group esista in questo environment e ne restituisce il
+ * nome (FR-14) — usato sia per la validazione sia per popolare `groupName`
+ * nella risposta, senza una seconda query di lookup separata.
+ */
+async function findGroupName(environmentId: string, groupId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ name: groups.name })
+    .from(groups)
+    .where(and(eq(groups.id, groupId), eq(groups.environmentId, environmentId)))
+    .limit(1);
+  return row?.name ?? null;
+}
+
+/** Verifica che tutti i tag indicati esistano in questo environment (FR-14). */
+async function allTagsExist(environmentId: string, tagIds: string[]): Promise<boolean> {
+  if (tagIds.length === 0) return true;
+  const rows = await db
+    .select({ id: tags.id })
+    .from(tags)
+    .where(and(inArray(tags.id, tagIds), eq(tags.environmentId, environmentId)));
+  return rows.length === tagIds.length;
+}
+
+/**
+ * Sostituisce l'intero set di associazioni `mock_route_tags` di una route
+ * (delete-all-insert-all in transazione): un "set diff" letterale non è
+ * necessario, il risultato su DB è identico e il codice resta più semplice
+ * (docs/roadmap.md, Milestone 4).
+ */
+async function syncMockRouteTags(mockRouteId: string, tagIds: string[]): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.delete(mockRouteTags).where(eq(mockRouteTags.mockRouteId, mockRouteId));
+    if (tagIds.length > 0) {
+      await tx.insert(mockRouteTags).values(tagIds.map((tagId) => ({ mockRouteId, tagId })));
+    }
+  });
+}
+
+/** Mappa routeId -> tagIds per un insieme di route, in un'unica query. */
+async function fetchTagIdsByRoute(routeIds: string[]): Promise<Map<string, string[]>> {
+  const tagIdsByRoute = new Map<string, string[]>();
+  if (routeIds.length === 0) return tagIdsByRoute;
+
+  const rows = await db
+    .select({ mockRouteId: mockRouteTags.mockRouteId, tagId: mockRouteTags.tagId })
+    .from(mockRouteTags)
+    .where(inArray(mockRouteTags.mockRouteId, routeIds));
+
+  for (const row of rows) {
+    const existing = tagIdsByRoute.get(row.mockRouteId);
+    if (existing) {
+      existing.push(row.tagId);
+    } else {
+      tagIdsByRoute.set(row.mockRouteId, [row.tagId]);
+    }
+  }
+  return tagIdsByRoute;
+}
+
+function serializeMockRoute(row: MockRouteRow, tagIds: string[]): MockRoute {
   return {
     id: row.id,
     environmentId: row.environmentId,
@@ -96,6 +160,8 @@ function serializeMockRoute(row: MockRouteRow): MockRoute {
     responseHeaders: row.responseHeaders as Record<string, string>,
     responseBodyTemplate: row.responseBodyTemplate ?? null,
     groupId: row.groupId,
+    groupName: row.groupName ?? null,
+    tagIds,
     version: row.version,
     createdBy: row.createdBy,
     updatedBy: row.updatedBy,
@@ -105,14 +171,71 @@ function serializeMockRoute(row: MockRouteRow): MockRoute {
 }
 
 export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
-  .get("/", async (c) => {
-    const environmentId = await getEnvironmentId();
-    const rows = await db
-      .select()
-      .from(mockRoutes)
-      .where(eq(mockRoutes.environmentId, environmentId));
-    return c.json({ mockRoutes: rows.map(serializeMockRoute) });
-  })
+  .get(
+    "/",
+    zValidator("query", listMockRoutesQuerySchema, (result, c) => {
+      if (!result.success) {
+        return errorResponse(
+          c,
+          400,
+          "VALIDATION_ERROR",
+          "Richiesta non valida.",
+          result.error.issues,
+        );
+      }
+    }),
+    async (c) => {
+      const query = c.req.valid("query");
+      const environmentId = await getEnvironmentId();
+
+      const conditions: SQL[] = [eq(mockRoutes.environmentId, environmentId)];
+      if (query.method) {
+        conditions.push(eq(mockRoutes.method, query.method));
+      }
+      if (query.groupId) {
+        conditions.push(eq(mockRoutes.groupId, query.groupId));
+      }
+      if (query.enabled !== undefined) {
+        conditions.push(eq(mockRoutes.enabled, query.enabled === "true"));
+      }
+      if (query.q) {
+        const like = `%${query.q}%`;
+        conditions.push(or(ilike(mockRoutes.path, like), ilike(mockRoutes.name, like))!);
+      }
+
+      // Filtro per tag (FR-15): una route matcha se ha almeno uno dei tag
+      // indicati (OR sui tag, AND con gli altri filtri). Risolto con una
+      // query separata (più semplice/leggibile di un join+DISTINCT) che
+      // restringe l'elenco di id di route ammesse.
+      if (query.tagId && query.tagId.length > 0) {
+        const matchingRouteIds = await db
+          .selectDistinct({ mockRouteId: mockRouteTags.mockRouteId })
+          .from(mockRouteTags)
+          .where(inArray(mockRouteTags.tagId, query.tagId));
+        if (matchingRouteIds.length === 0) {
+          return c.json({ mockRoutes: [] });
+        }
+        conditions.push(
+          inArray(
+            mockRoutes.id,
+            matchingRouteIds.map((row) => row.mockRouteId),
+          ),
+        );
+      }
+
+      const rows = await db
+        .select({ ...getTableColumns(mockRoutes), groupName: groups.name })
+        .from(mockRoutes)
+        .leftJoin(groups, eq(mockRoutes.groupId, groups.id))
+        .where(and(...conditions));
+
+      const tagIdsByRoute = await fetchTagIdsByRoute(rows.map((row) => row.id));
+
+      return c.json({
+        mockRoutes: rows.map((row) => serializeMockRoute(row, tagIdsByRoute.get(row.id) ?? [])),
+      });
+    },
+  )
   .post(
     "/",
     zValidator("json", createMockRouteRequestSchema, (result, c) => {
@@ -138,6 +261,18 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
         }
       }
 
+      let groupName: string | null = null;
+      if (input.groupId) {
+        groupName = await findGroupName(environmentId, input.groupId);
+        if (groupName === null) {
+          return errorResponse(c, 400, "INVALID_GROUP", INVALID_GROUP_MESSAGE);
+        }
+      }
+      const tagIds = input.tagIds ?? [];
+      if (!(await allTagsExist(environmentId, tagIds))) {
+        return errorResponse(c, 400, "INVALID_TAGS", INVALID_TAGS_MESSAGE);
+      }
+
       try {
         const [created] = await db
           .insert(mockRoutes)
@@ -156,11 +291,15 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
           })
           .returning();
 
+        if (tagIds.length > 0) {
+          await syncMockRouteTags(created.id, tagIds);
+        }
+
         // Invalidazione DOPO il commit su DB, PRIMA di rispondere con successo
         // (docs/technical-spec.md, "Data flow / state ownership").
         await rebuildRouterCache();
 
-        return c.json({ mockRoute: serializeMockRoute(created) }, 201);
+        return c.json({ mockRoute: serializeMockRoute({ ...created, groupName }, tagIds) }, 201);
       } catch (error) {
         if (isUniqueViolation(error)) {
           return duplicateActiveRouteResponse(c);
@@ -184,11 +323,17 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
     }),
     async (c) => {
       const { id } = c.req.valid("param");
-      const [row] = await db.select().from(mockRoutes).where(eq(mockRoutes.id, id)).limit(1);
+      const [row] = await db
+        .select({ ...getTableColumns(mockRoutes), groupName: groups.name })
+        .from(mockRoutes)
+        .leftJoin(groups, eq(mockRoutes.groupId, groups.id))
+        .where(eq(mockRoutes.id, id))
+        .limit(1);
       if (!row) {
         return errorResponse(c, 404, "MOCK_ROUTE_NOT_FOUND", MOCK_ROUTE_NOT_FOUND_MESSAGE);
       }
-      return c.json({ mockRoute: serializeMockRoute(row) });
+      const tagIdsByRoute = await fetchTagIdsByRoute([row.id]);
+      return c.json({ mockRoute: serializeMockRoute(row, tagIdsByRoute.get(row.id) ?? []) });
     },
   )
   .patch(
@@ -241,6 +386,17 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
         }
       }
 
+      if (input.groupId) {
+        if ((await findGroupName(existing.environmentId, input.groupId)) === null) {
+          return errorResponse(c, 400, "INVALID_GROUP", INVALID_GROUP_MESSAGE);
+        }
+      }
+      if (input.tagIds !== undefined) {
+        if (!(await allTagsExist(existing.environmentId, input.tagIds))) {
+          return errorResponse(c, 400, "INVALID_TAGS", INVALID_TAGS_MESSAGE);
+        }
+      }
+
       try {
         const [updated] = await db
           .update(mockRoutes)
@@ -264,9 +420,23 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
           .where(eq(mockRoutes.id, id))
           .returning();
 
+        if (input.tagIds !== undefined) {
+          await syncMockRouteTags(updated.id, input.tagIds);
+        }
+
         await rebuildRouterCache();
 
-        return c.json({ mockRoute: serializeMockRoute(updated) });
+        const groupName = updated.groupId
+          ? await findGroupName(existing.environmentId, updated.groupId)
+          : null;
+        const tagIdsByRoute = await fetchTagIdsByRoute([updated.id]);
+
+        return c.json({
+          mockRoute: serializeMockRoute(
+            { ...updated, groupName },
+            tagIdsByRoute.get(updated.id) ?? [],
+          ),
+        });
       } catch (error) {
         if (isUniqueViolation(error)) {
           return duplicateActiveRouteResponse(c);
@@ -290,8 +460,15 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
     }),
     async (c) => {
       const { id } = c.req.valid("param");
-      const [deleted] = await db.delete(mockRoutes).where(eq(mockRoutes.id, id)).returning();
-      if (!deleted) {
+      // Le associazioni in `mock_route_tags` referenziano `mockRouteId` senza
+      // `ON DELETE CASCADE` (vedi packages/api/src/db/schema.ts): vanno
+      // rimosse esplicitamente prima della route, in transazione, per non
+      // lasciare righe orfane né far fallire la DELETE con un vincolo FK.
+      const deleted = await db.transaction(async (tx) => {
+        await tx.delete(mockRouteTags).where(eq(mockRouteTags.mockRouteId, id));
+        return tx.delete(mockRoutes).where(eq(mockRoutes.id, id)).returning();
+      });
+      if (deleted.length === 0) {
         return errorResponse(c, 404, "MOCK_ROUTE_NOT_FOUND", MOCK_ROUTE_NOT_FOUND_MESSAGE);
       }
 
