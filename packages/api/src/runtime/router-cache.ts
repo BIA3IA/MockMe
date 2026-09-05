@@ -107,7 +107,19 @@ function logGatewayRequest(entry: GatewayRequestLogEntry): void {
 function readQuery(c: Context): Record<string, string | string[]> {
   const query: Record<string, string | string[]> = {};
   for (const [key, values] of Object.entries(c.req.queries())) {
-    query[key] = values.length === 1 ? values[0] : values;
+    // `Object.defineProperty` e non `query[key] = ...`: una query string reale
+    // può contenere `?__proto__=...` (nome di chiave arbitrario lato client),
+    // e un assegnamento normale con quella chiave imposterebbe il prototype
+    // dell'oggetto invece di crearvi una proprietà — la query verrebbe letta
+    // come `{}` sia da una Dynamic Rule (`request.query`) sia dal log
+    // strutturato, silenziosamente. Stesso principio già applicato in
+    // ./placeholder-resolver.ts per le chiavi del template.
+    Object.defineProperty(query, key, {
+      value: values.length === 1 ? values[0] : values,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return query;
 }

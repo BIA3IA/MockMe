@@ -104,4 +104,34 @@ describe("buildGatewayRouter", () => {
     const res = await router.request("/does-not-exist");
     expect(res.status).toBe(404);
   });
+
+  // Rilevato da codex exec review (M7, packages/api/src/runtime/router-cache.ts
+  // readQuery): un `?__proto__=...` costruito con un assegnamento normale
+  // (`query[key] = value`) imposta il prototype dell'oggetto invece di
+  // crearvi una proprietà, e la query sparisce silenziosamente sia per una
+  // Dynamic Rule (`request.query`) sia per il log strutturato.
+  it("preserves a __proto__ query key instead of silently dropping it", async () => {
+    const router = buildGatewayRouter(
+      [route({ responseBodyTemplate: { echoed: "{{echoQuery}}" } })],
+      new Map([["echoQuery", "return request.query;"]]),
+    );
+
+    const res = await router.request("/health?__proto__=a");
+    expect(res.status).toBe(200);
+    // Chiave calcolata (`["__proto__"]`), non `{ __proto__: "a" }`: quella
+    // sintassi imposterebbe il prototype dell'*expected* stesso, invalidando
+    // l'assert — la stessa trappola che questo test verifica nel codice sotto test.
+    expect(await res.json()).toEqual({ echoed: { ["__proto__"]: "a" } });
+  });
+
+  it("preserves repeated __proto__ query keys as an array", async () => {
+    const router = buildGatewayRouter(
+      [route({ responseBodyTemplate: { echoed: "{{echoQuery}}" } })],
+      new Map([["echoQuery", "return request.query;"]]),
+    );
+
+    const res = await router.request("/health?__proto__=a&__proto__=b");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ echoed: { ["__proto__"]: ["a", "b"] } });
+  });
 });
