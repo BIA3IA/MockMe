@@ -24,12 +24,16 @@ Questo file è la fonte di verità per riprendere il lavoro autonomamente (dopo 
 - [x] M1 — Scaffold monorepo e tooling — **Committato** (`9e7687e`)
 - [x] M2 — Autenticazione e modello dati di base — **Committato** (`9595cee`, cleanup `99b5a8f`)
 - [x] M3 — CRUD Mock Route statiche e Gateway happy path — **Committato**
-- [ ] M4 — Group, Tag, ricerca e filtri, enable/disable
+- [ ] M4 — Group, Tag, ricerca e filtri, enable/disable — **In corso** (mockme-9e)
 - [ ] M5 — Concorrenza ottimistica
 - [ ] M6 — Motore di esecuzione sandboxed delle Dynamic Rules
 - [ ] M7 — Risoluzione placeholder nel Gateway
 - [ ] M8 — Route Editor completo (tabs + Monaco)
 - [ ] M9 — Tester integrato
+
+## Coordinamento multi-sessione
+Rilevata una seconda sessione Claude Code interattiva ("mockme-08", presumibilmente un'altra finestra dell'utente) che ha lavorato in autonomia sulla stessa working tree e ha implementato/committato M3 (`5b490b2`) senza coordinarsi prima. Nessun danno: verificato indipendentemente, solido. L'utente ha deciso (2026-09-05): dividere i milestone — questa sessione ("mockme-9e") prende M4+M5 (dipendono da M3), "mockme-08" prende M6 (esplicitamente indipendente da M3/M4/M5 nella roadmap). Riallineamento obbligatorio prima di iniziare M7 (dipende sia da M3/M4 sia da M6).
+Al momento del contatto (subito dopo la decisione), "mockme-08" risultava non più raggiungibile tramite `ListAgents` (nessun peer con quel nome) — probabilmente la finestra è stata chiusa. **Se ricompare**, ricordarle l'accordo sopra prima che tocchi altro. Se M6 non risulta iniziato quando questa sessione arriva a quel punto della roadmap, procedere a implementarlo direttamente (nessuna ragione di aspettare indefinitamente).
 
 ## Log
 - 2026-09-05: Repo inizializzato (locale, nessun remote/push). Commit iniziale con i 3 documenti di pianificazione. Avvio M1.
