@@ -275,4 +275,32 @@ describe.skipIf(!dbAvailable)("mock-routes CRUD + Mock Gateway (richiede Postgre
     const body = (await res.json()) as { error: { code: string } };
     expect(body.error.code).toBe("VALIDATION_ERROR");
   });
+
+  // FR-04 supporta solo path parameter "semplici" (`:id`), non l'intera
+  // grammatica di Hono (rilevato da codex exec review, Milestone 9): un path
+  // che usasse queste estensioni farebbe divergere il Tester integrato dal
+  // Gateway reale (packages/shared/src/path-params.ts non le replica). Va
+  // quindi rifiutato qui, non lasciato passare per poi comportarsi in modo
+  // sottilmente diverso nel Tester.
+  it("rejects a path using Hono's '{pattern}' matching syntax with 400 VALIDATION_ERROR", async () => {
+    const res = await authedRequest("/mock-routes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ method: "GET", path: "/files/:path{.+}" }),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("rejects a path using Hono's trailing '?' optional-parameter syntax with 400 VALIDATION_ERROR", async () => {
+    const res = await authedRequest("/mock-routes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ method: "GET", path: "/users/:id?" }),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+  });
 });

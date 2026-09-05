@@ -24,10 +24,39 @@ export const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 export const httpMethodSchema = z.enum(HTTP_METHODS);
 export type HttpMethod = z.infer<typeof httpMethodSchema>;
 
+/**
+ * FR-04 supporta esplicitamente solo path parameter "semplici" (`:id`), non
+ * l'intera grammatica di Hono. Il path è passato **letteralmente**
+ * all'istanza Hono del Gateway (`router-cache.ts`, `router.get(route.path,
+ * ...)`), che in realtà supporta anche due estensioni non documentate da
+ * FR-04: un pattern di matching `:nome{regex}` (che può contenere `/`, es.
+ * `:path{.+/.+}`) e un marcatore di parametro opzionale finale (`:nome?`, MA
+ * solo se `?` è l'ultimo carattere dell'**intero** path — altrove `?` resta
+ * un carattere letterale del nome, verificato: `/users/:id?/profile` espone
+ * il parametro come `"id?"`, non `"id"` opzionale).
+ *
+ * `packages/shared/src/path-params.ts` (usato dal Tester, Milestone 9) replica
+ * solo la sintassi di FR-04 — un nome di parametro qualunque tranne `{`/`}`,
+ * senza `?` opzionale — non queste due estensioni: implementarle
+ * correttamente richiederebbe reimplementare buona parte del router di Hono
+ * (marcatura dei gruppi `{...}` prima di suddividere per `/`, doppia
+ * registrazione di route per l'opzionale) per un caso d'uso che il
+ * product-spec non elenca. Meglio rifiutare qui, esplicitamente, che lasciare
+ * che il Tester diverga silenziosamente dal Gateway reale su un path che
+ * userebbe quella sintassi (rilevato da `codex exec review`, Milestone 9).
+ */
 const mockRoutePathSchema = z
   .string()
   .min(1, "Il path è obbligatorio.")
-  .refine((value) => value.startsWith("/"), 'Il path deve iniziare con "/".');
+  .refine((value) => value.startsWith("/"), 'Il path deve iniziare con "/".')
+  .refine(
+    (value) => !/[{}]/.test(value),
+    'Il path non supporta pattern "{...}" per i path parameter (solo nomi semplici, es. ":id").',
+  )
+  .refine(
+    (value) => !value.endsWith("?"),
+    'Il path non può terminare con "?" (parametro opzionale non supportato).',
+  );
 
 const statusCodeSchema = z
   .number()
@@ -123,6 +152,84 @@ export const mockRouteResponseSchema = z.object({
   mockRoute: mockRouteSchema,
 });
 export type MockRouteResponse = z.infer<typeof mockRouteResponseSchema>;
+
+/**
+ * Richiesta simulata del Tester integrato (Milestone 9, FR-20):
+ * `POST /api/mock-routes/:id/test`.
+ *
+ * Ogni campo è opzionale e ha un default vuoto: testare una route statica
+ * senza parametri deve poter essere un `POST` con body `{}`.
+ *
+ * - `params`: valori dei path parameter dichiarati nel path della route
+ *   (`/users/:id` → `{ id: "42" }`). Sono forniti dall'utente e non estratti da
+ *   un matching, perché la route sotto test è già identificata dal suo `:id`.
+ * - `query`: un valore array riproduce una chiave ripetuta (`?tag=a&tag=b`),
+ *   coerentemente con `MockRuleRequestContext["query"]`.
+ * - `headers`: i nomi vengono normalizzati in minuscolo dal server, come per
+ *   una richiesta HTTP reale.
+ * - `body`: valore JSON qualsiasi (`undefined`/`null` → nessun body inviato).
+ */
+export const testMockRouteRequestSchema = z.object({
+  params: z.record(z.string(), z.string()).default({}),
+  query: z.record(z.string(), z.union([z.string(), z.array(z.string())])).default({}),
+  headers: z.record(z.string(), z.string()).default({}),
+  body: z.unknown().optional(),
+});
+export type TestMockRouteRequest = z.infer<typeof testMockRouteRequestSchema>;
+
+/**
+ * Esito di un'esecuzione del Tester.
+ *
+ * **Scelta di forma dell'API (Milestone 9)**: una rule che fallisce non è un
+ * errore *dell'endpoint di test* — è il suo risultato. La richiesta di test è
+ * andata a buon fine: la route è stata eseguita e il suo esito, incluso il
+ * fallimento, è l'informazione richiesta. L'endpoint risponde quindi `200` con
+ * `outcome: "ruleError"`, e i campi `status`/`headers`/`body`/`bodyText`
+ * contengono **esattamente** la risposta che il Mock Gateway reale avrebbe
+ * dato allo stesso client (per un errore di rule: `500` con la forma errore
+ * standard `{ error: { code, message, details: { ruleName, … } } }`).
+ * `ruleError` è la stessa informazione sollevata in cima, perché la UI possa
+ * nominare la rule coinvolta senza dover ispezionare il body.
+ *
+ * Restano invece errori HTTP reali dell'endpoint quelli che riguardano la
+ * *richiesta di test* in sé: `404` (route inesistente), `400` (input non
+ * valido, path parameter mancanti), `401` (sessione assente).
+ */
+export const testMockRouteResultSchema = z.object({
+  outcome: z.enum(["success", "ruleError"]),
+  /** Richiesta effettivamente eseguita: il path ha i parametri già sostituiti. */
+  request: z.object({ method: httpMethodSchema, path: z.string() }),
+  status: z.number().int(),
+  headers: z.record(z.string(), z.string()),
+  /** Body parsato quando è JSON, `null` altrimenti (o quando non c'è body). */
+  body: z.unknown(),
+  /** Body grezzo, byte per byte come lo scriverebbe il Gateway; `null` se assente. */
+  bodyText: z.string().nullable(),
+  /** Rule eseguite, in ordine e con ripetizioni (nessuna memoizzazione, FR-09). */
+  executedRules: z.array(z.string()),
+  ruleError: z
+    .object({
+      /** `UNKNOWN_RULE` oppure `RULE_EXECUTION_ERROR`. */
+      code: z.string(),
+      message: z.string(),
+      ruleName: z.string(),
+      /** Dettaglio dell'executor (`RULE_TIMEOUT`, `RULE_RUNTIME_ERROR`, …). */
+      ruleErrorCode: z.string().optional(),
+    })
+    .optional(),
+  /**
+   * Avvisi non bloccanti su divergenze note tra il test e una chiamata reale
+   * (route disabilitata, body ignorato su `GET`): il test viene comunque
+   * eseguito, ma l'utente deve sapere che il Gateway reale non risponderebbe
+   * allo stesso modo.
+   */
+  warnings: z.array(z.string()),
+  durationMs: z.number().int(),
+});
+export type TestMockRouteResult = z.infer<typeof testMockRouteResultSchema>;
+
+export const testMockRouteResponseSchema = z.object({ result: testMockRouteResultSchema });
+export type TestMockRouteResponse = z.infer<typeof testMockRouteResponseSchema>;
 
 /**
  * Filtri combinabili (AND) di `GET /api/mock-routes` (FR-15). Convenzioni:

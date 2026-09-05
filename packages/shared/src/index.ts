@@ -10,6 +10,7 @@
  * delle Dynamic Rule e il tipo `MockRuleContext` con le dichiarazioni
  * TypeScript visibili al codice utente. Vedi docs/technical-spec.md.
  */
+export * from "./path-params.js";
 export * from "./rule-context.js";
 export * from "./schemas/auth.js";
 export * from "./schemas/concurrency.js";

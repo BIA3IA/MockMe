@@ -22,6 +22,7 @@ import { z } from "zod";
 import {
   createMockRouteRequestSchema,
   listMockRoutesQuerySchema,
+  testMockRouteRequestSchema,
   updateMockRouteRequestSchema,
   type MockRoute,
 } from "@mockme/shared";
@@ -29,6 +30,7 @@ import {
 import { db } from "../db/client.js";
 import { getEnvironmentId } from "../db/environment.js";
 import { groups, mockRouteTags, mockRoutes, tags } from "../db/schema.js";
+import { executeRouteTest, loadRuleSourcesForTemplate } from "../runtime/route-tester.js";
 import { rebuildRouterCache } from "../runtime/router-cache.js";
 import type { AuthVariables } from "./auth-middleware.js";
 import { errorResponse } from "./errors.js";
@@ -148,6 +150,72 @@ async function fetchTagIdsByRoute(routeIds: string[]): Promise<Map<string, strin
     }
   }
   return tagIdsByRoute;
+}
+
+/**
+ * Ricostruisce uno dei record di input del Tester (`params`/`query`/`headers`)
+ * dal JSON **grezzo** della richiesta invece che dal risultato di Zod.
+ *
+ * Motivo puntuale: `z.record(...)` scarta silenziosamente una chiave
+ * `__proto__`, mentre `JSON.parse` la conserva come proprietà propria e il Mock
+ * Gateway reale la preserva fino alla Dynamic Rule (fix del Milestone 7 in
+ * ../runtime/router-cache.ts, dopo il rilievo di Codex). Senza questa
+ * ricostruzione il Tester direbbe "la tua rule non riceve `__proto__`" mentre
+ * il Gateway gliela consegna: esattamente la divergenza che il milestone vieta.
+ *
+ * La validazione di forma resta quella di Zod (che ha già rifiutato la
+ * richiesta se un valore non è del tipo atteso); qui si riapplica solo un
+ * type-guard alle chiavi che Zod non ha potuto vedere, e si usa
+ * `Object.defineProperty` per non ricadere nello stesso problema in scrittura.
+ */
+function rebuildRawRecord<T>(
+  rawBody: unknown,
+  field: "params" | "query" | "headers",
+  guard: (value: unknown) => value is T,
+  fallback: Record<string, T>,
+): Record<string, T> {
+  if (typeof rawBody !== "object" || rawBody === null) return fallback;
+  const rawField = (rawBody as Record<string, unknown>)[field];
+  if (typeof rawField !== "object" || rawField === null || Array.isArray(rawField)) {
+    return fallback;
+  }
+
+  const rebuilt: Record<string, T> = {};
+  for (const key of Object.getOwnPropertyNames(rawField)) {
+    const value = (rawField as Record<string, unknown>)[key];
+    if (!guard(value)) continue;
+    Object.defineProperty(rebuilt, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return rebuilt;
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function isStringOrStringArray(value: unknown): value is string | string[] {
+  return (
+    typeof value === "string" ||
+    (Array.isArray(value) && value.every((item) => typeof item === "string"))
+  );
+}
+
+/**
+ * Body JSON già parsato della richiesta corrente. Hono lo tiene in cache dopo
+ * la validazione (`zValidator` ha già chiamato `c.req.json()`), quindi questa
+ * seconda lettura non ri-consuma lo stream.
+ */
+async function readRawJsonBody(c: Context): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch {
+    return null;
+  }
 }
 
 function serializeMockRoute(row: MockRouteRow, tagIds: string[]): MockRoute {
@@ -336,6 +404,101 @@ export const mockRoutesRoutes = new Hono<{ Variables: AuthVariables }>()
       }
       const tagIdsByRoute = await fetchTagIdsByRoute([row.id]);
       return c.json({ mockRoute: serializeMockRoute(row, tagIdsByRoute.get(row.id) ?? []) });
+    },
+  )
+  /**
+   * Tester integrato (Milestone 9, FR-20): esegue **questa** route con input
+   * forniti dall'utente e restituisce la risposta che il Mock Gateway reale
+   * produrrebbe, senza passare da una richiesta HTTP alla porta del Gateway
+   * (vedi ../runtime/route-tester.ts per il perché la pipeline è letteralmente
+   * la stessa e non una sua copia).
+   *
+   * **Forma della risposta in caso di rule fallita**: `200` con
+   * `result.outcome: "ruleError"`, non un `500` propagato. Il fallimento di una
+   * rule è il *risultato* di un'azione di test richiesta esplicitamente
+   * dall'utente, non un errore della richiesta di test: rispondere `500`
+   * significherebbe confondere "il Tester non ha funzionato" con "la tua rule
+   * ha lanciato", e obbligherebbe la UI a distinguere i due casi ispezionando
+   * un body d'errore. `result.status`/`headers`/`body` contengono comunque, byte
+   * per byte, la risposta `500` in forma errore standard che un client reale
+   * riceverebbe dal Gateway (asserito nei test di integrazione), e
+   * `result.ruleError` ne solleva il codice e il nome della rule coinvolta per
+   * il rendering esplicito richiesto dalla roadmap.
+   *
+   * Restano `4xx` reali gli errori della *richiesta di test*: `404` se la route
+   * non esiste, `400` per input non valido o path parameter mancanti.
+   */
+  .post(
+    "/:id/test",
+    zValidator("param", idParamSchema, (result, c) => {
+      if (!result.success) {
+        return errorResponse(
+          c,
+          400,
+          "VALIDATION_ERROR",
+          "Richiesta non valida.",
+          result.error.issues,
+        );
+      }
+    }),
+    zValidator("json", testMockRouteRequestSchema, (result, c) => {
+      if (!result.success) {
+        return errorResponse(
+          c,
+          400,
+          "VALIDATION_ERROR",
+          "Richiesta non valida.",
+          result.error.issues,
+        );
+      }
+    }),
+    async (c) => {
+      const { id } = c.req.valid("param");
+      const input = c.req.valid("json");
+
+      // Lettura fresca da DB (non dalla router-cache): vedi la motivazione in
+      // ../runtime/route-tester.ts, "Freschezza dei dati".
+      const [row] = await db.select().from(mockRoutes).where(eq(mockRoutes.id, id)).limit(1);
+      if (!row) {
+        return errorResponse(c, 404, "MOCK_ROUTE_NOT_FOUND", MOCK_ROUTE_NOT_FOUND_MESSAGE);
+      }
+
+      const rawBody = await readRawJsonBody(c);
+      const ruleSources = await loadRuleSourcesForTemplate(
+        row.environmentId,
+        row.responseBodyTemplate,
+      );
+
+      const outcome = await executeRouteTest(
+        {
+          id: row.id,
+          method: row.method,
+          path: row.path,
+          statusCode: row.statusCode,
+          responseHeaders: row.responseHeaders as Record<string, string>,
+          responseBodyTemplate: row.responseBodyTemplate ?? null,
+          enabled: row.enabled,
+        },
+        {
+          params: rebuildRawRecord(rawBody, "params", isString, input.params),
+          query: rebuildRawRecord(rawBody, "query", isStringOrStringArray, input.query),
+          headers: rebuildRawRecord(rawBody, "headers", isString, input.headers),
+          body: input.body,
+        },
+        ruleSources,
+      );
+
+      if (!outcome.ok) {
+        return errorResponse(
+          c,
+          400,
+          outcome.error.code,
+          outcome.error.message,
+          outcome.error.details,
+        );
+      }
+
+      return c.json({ result: outcome.result });
     },
   )
   .patch(

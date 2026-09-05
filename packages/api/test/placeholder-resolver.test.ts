@@ -16,6 +16,7 @@ import { createMockRuleContext } from "@mockme/shared";
 import { describe, expect, it } from "vitest";
 
 import {
+  collectPlaceholderNames,
   resolveResponseBodyTemplate,
   templateContainsPlaceholder,
 } from "../src/runtime/placeholder-resolver.js";
@@ -267,5 +268,29 @@ describe("templateContainsPlaceholder", () => {
     expect(templateContainsPlaceholder("{{ spazi }}")).toBe(false);
     expect(templateContainsPlaceholder(null)).toBe(false);
     expect(templateContainsPlaceholder(undefined)).toBe(false);
+  });
+});
+
+describe("collectPlaceholderNames", () => {
+  // Aggiunta nel Milestone 9: il Tester legge da DB i sorgenti delle sole rule
+  // referenziate dalla route sotto test, quindi ha bisogno dei *nomi*, non del
+  // solo "ci sono placeholder".
+  it("raccoglie i nomi in profondità, senza duplicati, con lo stesso perimetro di templateContainsPlaceholder", () => {
+    expect(
+      collectPlaceholderNames({
+        a: "{{uno}}",
+        b: ["testo", "Hello {{due}} e {{uno}}"],
+        c: { d: { e: "{{tre}}" } },
+        n: 1,
+      }),
+    ).toEqual(new Set(["uno", "due", "tre"]));
+
+    expect(collectPlaceholderNames("{{ spazi }}")).toEqual(new Set());
+    expect(collectPlaceholderNames(null)).toEqual(new Set());
+    expect(collectPlaceholderNames({ a: 1, b: [true, null] })).toEqual(new Set());
+  });
+
+  it("non risolve i placeholder nelle chiavi (stesso perimetro dichiarato del resolver)", () => {
+    expect(collectPlaceholderNames({ "{{chiave}}": "valore" })).toEqual(new Set());
   });
 });

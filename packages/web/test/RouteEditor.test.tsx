@@ -70,10 +70,9 @@ describe("RouteEditor — navigazione a tab", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Test" }));
     expect(screen.getByRole("tabpanel", { name: "Test", hidden: true })).toBeVisible();
-    expect(
-      screen.getByText(/Il Tester integrato arriva nel prossimo milestone/i),
-    ).toBeInTheDocument();
-    // Lo stub non esegue nulla: nessun controllo di esecuzione richiesta reale.
+    // In creazione non esiste ancora una route da testare (Milestone 9): la
+    // scheda lo spiega e non offre il controllo di esecuzione.
+    expect(screen.getByText(/Salva la route per poterla testare/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /esegui/i })).not.toBeInTheDocument();
   });
 });

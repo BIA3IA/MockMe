@@ -66,7 +66,7 @@ interface PlaceholderLogOutcome {
   ruleErrorCode?: string;
 }
 
-interface GatewayRequestLogEntry {
+export interface GatewayRequestLogEntry {
   timestamp: string;
   method: string;
   path: string;
@@ -96,6 +96,31 @@ interface GatewayRequestLogEntry {
  */
 function logGatewayRequest(entry: GatewayRequestLogEntry): void {
   console.log(JSON.stringify(entry));
+}
+
+/**
+ * Opzioni di costruzione del router (Milestone 9). L'unico parametro esistente
+ * è opzionale e il suo default riproduce **esattamente** il comportamento
+ * precedente: il Gateway reale continua a chiamare `buildGatewayRouter(routes,
+ * ruleSources)` senza terzo argomento e resta invariato (regressione fissata da
+ * un test in test/router-cache.test.ts).
+ */
+export interface GatewayRouterOptions {
+  /**
+   * Destinazione del log strutturato di ogni richiesta *matched*. Default:
+   * stdout in JSON (il comportamento del Gateway).
+   *
+   * Il Tester integrato (`./route-tester.ts`) esegue la stessa pipeline
+   * in-process ma passa un collettore: (a) una chiamata del Tester **non deve**
+   * comparire nel log del Gateway come se fosse traffico reale — quel log è già
+   * progettato come sorgente del futuro Request Inspector, e una richiesta
+   * simulata dalla dashboard vi apparirebbe indistinguibile da una vera; (b) il
+   * campo `placeholders` dell'entry è la descrizione *strutturata* dell'esito
+   * della risoluzione prodotta dalla pipeline stessa (rule eseguite, rule
+   * coinvolta in un errore), che il Tester può quindi riportare all'utente
+   * senza doverla dedurre ispezionando il body della risposta.
+   */
+  onRequestLog?: (entry: GatewayRequestLogEntry) => void;
 }
 
 /**
@@ -187,8 +212,10 @@ async function buildRuleContext(
 export function buildGatewayRouter(
   routes: MockRouteHandlerConfig[],
   ruleSources: RuleSourceLookup = new Map(),
+  options: GatewayRouterOptions = {},
 ): Hono {
   const router = new Hono();
+  const emitLog = options.onRequestLog ?? logGatewayRequest;
 
   for (const route of routes) {
     const hasBody = route.responseBodyTemplate !== null && route.responseBodyTemplate !== undefined;
@@ -208,7 +235,7 @@ export function buildGatewayRouter(
             )
           : c.body(null, route.statusCode as StatusCode, route.responseHeaders);
 
-        logGatewayRequest({
+        emitLog({
           timestamp: new Date().toISOString(),
           method: c.req.method,
           path: c.req.path,
@@ -248,7 +275,7 @@ export function buildGatewayRouter(
             : {}),
         });
 
-        logGatewayRequest({
+        emitLog({
           timestamp: new Date().toISOString(),
           method: c.req.method,
           path: c.req.path,
@@ -277,7 +304,7 @@ export function buildGatewayRouter(
         route.responseHeaders,
       );
 
-      logGatewayRequest({
+      emitLog({
         timestamp: new Date().toISOString(),
         method: c.req.method,
         path: c.req.path,

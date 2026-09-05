@@ -145,6 +145,47 @@ export function templateContainsPlaceholder(template: unknown): boolean {
 }
 
 /**
+ * Nomi di rule referenziati da un template, in posizione di valore (stesso
+ * perimetro di `templateContainsPlaceholder`, di cui è la variante che
+ * restituisce *quali* rule servono invece del solo "ce ne sono").
+ *
+ * Aggiunta nel Milestone 9: il Tester (`./route-tester.ts`) legge da DB, in
+ * modo fresco, **solo** i sorgenti delle rule effettivamente referenziate dalla
+ * route sotto test, invece di riusare lo snapshot in memoria della
+ * router-cache. Il regex dei placeholder resta dichiarato una sola volta in
+ * questo modulo: duplicarlo altrove significherebbe poter divergere in
+ * silenzio dalla semantica di risoluzione reale.
+ *
+ * Un `Set` e non un array: l'ordine non è significativo e la stessa rule può
+ * comparire più volte nello stesso template (ogni occorrenza verrà comunque
+ * eseguita indipendentemente, vedi "Nessuna memoizzazione" qui sopra).
+ */
+export function collectPlaceholderNames(template: unknown): Set<string> {
+  const names = new Set<string>();
+
+  const visit = (node: unknown): void => {
+    if (typeof node === "string") {
+      const matcher = createGlobalPlaceholderMatcher();
+      let match: RegExpExecArray | null;
+      while ((match = matcher.exec(node)) !== null) {
+        names.add(match[1]);
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    if (node !== null && typeof node === "object") {
+      Object.values(node).forEach(visit);
+    }
+  };
+
+  visit(template);
+  return names;
+}
+
+/**
  * Conversione a stringa per il caso di interpolazione (caso 2).
  *
  * `String()` sui primitivi; `JSON.stringify` su oggetti e array, perché

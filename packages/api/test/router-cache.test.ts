@@ -6,9 +6,13 @@
  * proprio per essere testabile qui senza Postgres — vedi
  * src/runtime/router-cache.ts.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { buildGatewayRouter, type MockRouteHandlerConfig } from "../src/runtime/router-cache.js";
+import {
+  buildGatewayRouter,
+  type GatewayRequestLogEntry,
+  type MockRouteHandlerConfig,
+} from "../src/runtime/router-cache.js";
 
 function route(overrides: Partial<MockRouteHandlerConfig>): MockRouteHandlerConfig {
   return {
@@ -133,5 +137,48 @@ describe("buildGatewayRouter", () => {
     const res = await router.request("/health?__proto__=a&__proto__=b");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ echoed: { ["__proto__"]: ["a", "b"] } });
+  });
+});
+
+/**
+ * Milestone 9: `buildGatewayRouter` accetta un terzo parametro opzionale
+ * (`GatewayRouterOptions`) usato dal Tester integrato per raccogliere il log
+ * strutturato invece di scriverlo su stdout. Questi due test fissano
+ * l'invariante che conta: **senza** quel parametro il Gateway reale si comporta
+ * esattamente come prima, cioè continua a scrivere il proprio log su stdout.
+ */
+describe("buildGatewayRouter — sink del log strutturato", () => {
+  it("senza opzioni scrive il log del Gateway su stdout (comportamento invariato)", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const router = buildGatewayRouter([route({})]);
+      await router.request("/health");
+
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      const entry = JSON.parse(String(logSpy.mock.calls[0][0])) as { matchedRouteId: string };
+      expect(entry.matchedRouteId).toBe("11111111-1111-1111-1111-111111111111");
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("con `onRequestLog` consegna l'entry al chiamante e non scrive nulla su stdout", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const collected: GatewayRequestLogEntry[] = [];
+    try {
+      const router = buildGatewayRouter([route({})], new Map(), {
+        onRequestLog: (entry) => collected.push(entry),
+      });
+      await router.request("/health?a=1");
+
+      expect(logSpy).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+    }
+
+    expect(collected).toHaveLength(1);
+    expect(collected[0].matchedRouteId).toBe("11111111-1111-1111-1111-111111111111");
+    expect(collected[0].statusCode).toBe(200);
+    expect(collected[0].query).toEqual({ a: "1" });
   });
 });

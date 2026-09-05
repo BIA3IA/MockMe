@@ -11,9 +11,10 @@
  * verità usata dal server) resta un'unica azione indipendente dalla scheda
  * attiva, esattamente come nel form minimale che sostituisce.
  *
- * Il tab "Test" è deliberatamente uno stub (`TestTabPlaceholder`): il
- * Tester funzionante arriva in M9, qui si predispone solo la navigazione
- * (vedi docs/roadmap.md, Milestone 8, Objective).
+ * Il tab "Test" (`TestTab`, Milestone 9) esegue la route **salvata** riusando
+ * in-process la stessa pipeline del Mock Gateway e ne mostra status, header e
+ * body — o l'errore della Dynamic Rule coinvolta. In creazione (nessun id
+ * ancora) la scheda lo spiega invece di offrire controlli inerti.
  */
 import { useState, type FormEvent } from "react";
 import {
@@ -30,7 +31,7 @@ import { useDynamicRules } from "../../rules/use-dynamic-rules.js";
 import { DynamicRulesTab } from "./DynamicRulesTab.js";
 import { GeneralTab, type GeneralTabValues } from "./GeneralTab.js";
 import { ResponseTab, type HeaderPair } from "./ResponseTab.js";
-import { TestTabPlaceholder } from "./TestTabPlaceholder.js";
+import { TestTab } from "./TestTab.js";
 
 export interface RouteEditorProps {
   groups: Group[];
@@ -251,7 +252,13 @@ export function RouteEditor({
       </div>
 
       <div hidden={activeTab !== "test"}>
-        <TestTabPlaceholder idPrefix={idPrefix} />
+        {/*
+          Il Tester (M9) ha bisogno di una route **salvata**: `initialValue` è
+          assente in creazione e il tab lo spiega invece di offrire controlli
+          che non potrebbero funzionare. `path` corrente passato per segnalare
+          quando l'editor diverge dalla versione che verrà davvero eseguita.
+        */}
+        <TestTab idPrefix={idPrefix} route={initialValue} currentPath={path} />
       </div>
 
       <button type="submit" disabled={submitting}>
