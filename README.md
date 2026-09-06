@@ -4,7 +4,7 @@ Piattaforma per definire e servire Mock Route HTTP configurabili, con supporto a
 
 ## Stato
 
-Milestone 1 (scaffold monorepo e tooling): repository eseguibile con health check su Management API e Mock Gateway. Nessuna logica applicativa ancora implementata (arriva nei milestone successivi, vedi `docs/roadmap.md`).
+Milestone 1 (scaffold monorepo e tooling): repository eseguibile con health check su Management API. Nessuna logica applicativa ancora implementata (arriva nei milestone successivi, vedi `docs/roadmap.md`).
 
 ## Prerequisiti
 
@@ -37,16 +37,17 @@ docker compose up -d
 | Management API (`/api/*`, Control Plane) | `4000` | `PORT_MANAGEMENT` |
 | Mock Gateway (root path, Runtime Plane) | `4001` | `PORT_GATEWAY` |
 | Web (Vite dev server) | `5173` | — |
-| Postgres | `5432` | — |
+| Postgres | `5432` (vedi `docker-compose.yml`) | — |
 
 Verifica rapida dopo `pnpm dev`:
 
 ```bash
-curl -i http://localhost:4000/health
-curl -i http://localhost:4001/health
+curl -i http://localhost:4000/api/health
 ```
 
-Entrambe devono rispondere `200 {"status":"ok"}`.
+Deve rispondere `200 {"status":"ok"}`.
+
+Il Mock Gateway (`:4001`) non espone un health check dedicato: il path radice serve le mock route configurate dall'utente (che possono includere `/health`), quindi un endpoint di sistema fisso su quel path andrebbe in conflitto con le route dell'utente. Il liveness check indipendente dalle route è quello della Management API sopra (vedi `packages/api/src/runtime/gateway.ts`).
 
 ## Struttura
 
