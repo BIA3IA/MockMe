@@ -95,7 +95,7 @@ Le sessioni esistenti tengono il proprio stato anche quando cambia `state.ts`: l
 | Dato | Fonte | Copie |
 | --- | --- | --- |
 | Configurazione del progetto | SQLite | Tabella delle route in memoria, ricostruita all'avvio |
-| Bundle | SQLite | Memoria del runner, per hash |
+| Bundle | SQLite | Nessuna: arriva al runner con la richiesta |
 | Stato di sessione | SQLite | Nessuna: letto a ogni handler |
 | Testo non ancora salvato | Browser (`localStorage`) | Nessuna |
 
@@ -220,7 +220,7 @@ Il Gateway riflette `Origin`, consente credenziali e gli header richiesti, espon
 
 ### Sandbox
 - Un isolate nuovo per ogni richiesta. Nessun oggetto di `isolated-vm` passa al codice dell'utente; entrano ed escono solo dati copiati.
-- Il runner parte con ambiente vuoto e con i permessi di Node ridotti (`--permission`): legge solo la propria cartella, niente rete, scrittura o processi figli.
+- Il runner parte con ambiente vuoto e con i permessi di Node ridotti (`--permission`): legge solo la propria cartella e i moduli di `isolated-vm`, niente rete, scrittura o processi figli.
 - Se il runner non risponde, il processo principale lo uccide e ne avvia un altro.
 
 `isolated-vm` è in manutenzione e il suo README raccomanda di usarlo in un processo separato. `--permission` però non ferma chi sfruttasse una falla nativa di V8: quel codice girerebbe con lo stesso utente del server e potrebbe leggere il volume. Per questo vale l'assunzione A-01, e il protocollo IPC non presuppone la stessa macchina: chi vuole più isolamento potrà mettere il runner in un container senza volume. L'interfaccia `HandlerRuntime` permette anche di cambiare motore.
