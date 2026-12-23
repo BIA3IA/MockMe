@@ -5,3 +5,8 @@ allowBuilds:
   argon2: true
   esbuild: true
   isolated-vm: true
+# Solo per packages/web: senza, jest-dom estende i tipi del Vitest sbagliato.
+packageExtensions:
+  "@testing-library/jest-dom@6":
+    peerDependencies:
+      vitest: "*"

@@ -210,7 +210,7 @@ Il Gateway riflette `Origin`, consente credenziali e gli header richiesti, espon
 | Sessioni con nome per progetto | 200 |
 | Handler in coda per sessione | 50 |
 | Ritardo massimo | 30 s |
-| Controllo dei tipi | 10 s |
+| Controllo dei tipi / bundle di un file | 10 s / 10 s |
 | Body conservato in cronologia | 64 KB |
 
 ## Sicurezza e privacy
@@ -230,6 +230,8 @@ Il Gateway riflette `Origin`, consente credenziali e gli header richiesti, espon
 
 ### Compilatore
 Riceve un file system virtuale che contiene solo il progetto, `mockme` e le librerie standard di TypeScript. esbuild risolve gli import solo da quell'albero. Un controllo che supera il limite viene interrotto e il processo riavviato.
+
+Alcune forme esbuild le risolve da solo, leggendo il disco senza passare dagli import del progetto: `import()` e `require` con un percorso calcolato e i commenti `sourceMappingURL`. Il compilatore rifiuta quindi ogni `import()`, ogni `require` e ogni `sourceMappingURL`, con file e riga. Le build vanno una alla volta con un limite di 10 s; se esbuild si blocca o cade, il file risulta in errore e la build successiva usa un processo nuovo.
 
 ### Cookie e hostname
 I cookie si condividono tra porte dello stesso host. Se dashboard e mock usassero lo stesso hostname, il cookie di accesso arriverebbe al Gateway e un handler potrebbe leggerlo. Difese:
@@ -319,11 +321,15 @@ Nessuno blocca l'inizio. Ognuno ha un ripiego.
 
 | Punto | Ripiego |
 | --- | --- |
-| Interruzione di un controllo dei tipi troppo lungo con l'API asincrona | Compilatore in un processo figlio nostro, ucciso alla scadenza |
 | `isolated-vm`, `better-sqlite3` e `--permission` nell'immagine Docker, amd64 e arm64. Fuori da Docker il caricamento di `isolated-vm` richiede anche la lettura di `/etc/alpine-release` | Immagine Debian slim, permessi in lettura aggiuntivi e documentati |
 | Better Auth con Hono 5 e Drizzle su SQLite | Montaggio diretto dell'handler `Request`/`Response` |
 | Monaco con `$types` virtuali per route | Tipi inviati dal server alla sola route aperta |
-| Riga giusta negli errori attraverso bundle e source map | Un bundle non minimizzato con mappa per file |
+
+### Già verificati
+| Punto | Esito |
+| --- | --- |
+| Interruzione di un controllo dei tipi troppo lungo con l'API asincrona | Funziona senza ripiego. `close()` chiude lo standard input di `tsc`, che termina anche a metà di un controllo; quello dopo avvia un processo nuovo. Durante un controllo ostile `tsc` ha superato i 600 MB in 4 s: serve un limite di memoria sul container |
+| Riga giusta negli errori attraverso bundle e source map | Funziona con un solo bundle non minimizzato e la sua source map: file, riga e colonna sono quelli originali, anche in un file di `lib/` |
 
 ## Blocchi tecnici
 Nessuno.
