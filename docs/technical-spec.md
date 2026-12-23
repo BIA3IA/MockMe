@@ -1,156 +1,331 @@
-# MockMe — Technical Specification
+# MockMe 2 — Specifica tecnica
 
 ## Status
-Ready for implementation
+Pianificazione completa. I rischi principali sono stati provati fuori dal repo il 23 dicembre 2026; i [punti ancora da verificare](#da-verificare-nel-milestone-1) sono compiti del milestone 1.
 
-## Existing-system context
-Progetto greenfield: la directory di lavoro è vuota, non è un repository git, non esiste alcun vincolo da preservare. Le scelte sotto sono vincoli scelti per questa versione, non fatti osservati.
+Il comportamento del prodotto sta in [product-spec](product-spec.md), l'ordine dei lavori in [roadmap](roadmap.md). La specifica precedente si legge con `git show 790f76b:docs/technical-spec.md`.
 
-## Proposed design
-Monorepo TypeScript gestito con **pnpm workspaces** (nessun Turborepo nell'MVP: tre soli package, build orchestration non ancora necessaria — si aggiunge solo se i tempi di build diventano un problema reale), con tre package:
+## Contesto esistente
+Il monorepo pnpm attuale ha `packages/api` (Hono 4, Drizzle, Postgres, `isolated-vm`), `packages/web` (React 18, Vite, Monaco) e `packages/shared`. Management API e Gateway girano nello stesso processo su due porte.
 
-- **`web`**: React + Vite + TypeScript. Dashboard, Route Editor, Tester.
-- **`api`**: **Hono su Node.js** (non Bun — vedi "Decisions and alternatives" per la motivazione, guidata da un vincolo tecnico del sandbox delle Dynamic Rules). Contiene sia il **Control Plane** (management API) sia il **Runtime Plane** (Mock Gateway), come moduli separati nello stesso processo/deployable, in linea con l'indicazione del prodotto di non introdurre microservizi nell'MVP.
-- **`shared`**: schemi Zod (unica fonte di verità per validazione/DTO), tipo `MockRuleContext` e relativo `.d.ts` usato sia a runtime (tipizzazione dell'executor) sia in editor (autocomplete Monaco).
+**Si riusano come conoscenza e casi di test**:
+- i tentativi di fuga di `packages/api/test/rule-executor-security.test.ts`;
+- il tester che passa dalla stessa pipeline del Gateway (`runtime/route-tester.ts`);
+- la concorrenza ottimistica con `expectedVersion` e 409 `STALE_VERSION` (`control-plane/optimistic-update.ts`);
+- le due porte separate.
 
-I contratti delle management API **non** vengono duplicati manualmente tra client e server: si usa il client RPC nativo di Hono (`hc<AppType>()`), che inferisce i tipi di richiesta/risposta direttamente dalla definizione delle route lato server (confermato via Context7 sulla documentazione corrente di Hono). `shared` resta quindi deliberatamente piccolo (Zod schemas + tipo del contesto delle rules), non uno specchio di ogni DTO.
+**Si abbandonano** Postgres, i placeholder `{{nome}}`, le rule come entità e l'ambiente unico condiviso. Oggi `isolated-vm` gira nel processo principale, che ha accesso a database e segreti: in MockMe 2 non deve più succedere.
 
-Separazione Control Plane / Runtime Plane a livello di **porta HTTP**, non solo di prefisso: la dashboard parla con la Management API su una porta (es. `4000`, prefisso `/api/*`), mentre il Mock Gateway ascolta su un'altra porta (es. `4001`) e risponde ai path **esattamente come definiti dall'utente** (nessun prefisso `/mock`). Questo garantisce, per costruzione, che qualunque path scelto da un utente per una Mock Route (incluso, ad esempio, `/health` o `/api/users`) non possa mai collidere con un endpoint reale della Management API, che vive fisicamente altrove.
+Non ci sono dati da migrare. La versione 2 parte da un database vuoto.
 
-## Components and responsibilities
-- **`api/auth`**: login/logout/sessione, hashing password, middleware di autenticazione per il Control Plane.
-- **`api/control-plane`**: CRUD di MockRoute, Group, Tag, DynamicRule; validazione via Zod; enforcement dell'unicità method+path attivo; concorrenza ottimistica.
-- **`api/runtime/router-cache`**: mantiene in memoria il router compilato delle route attive; si ricostruisce e si sostituisce atomicamente ad ogni mutazione rilevante.
-- **`api/runtime/gateway`**: riceve le richieste HTTP reali, effettua il matching, costruisce il `MockRuleContext`, invoca l'executor per i placeholder necessari, applica status/headers/body.
-- **`api/runtime/rule-executor`**: incapsula isolated-vm; unico punto che sa come compilare/eseguire una Dynamic Rule in sandbox.
-- **`api/db`**: schema Drizzle, migrazioni, query.
-- **`web/dashboard`**, **`web/route-editor`**, **`web/tester`**: superfici UI corrispondenti.
-- **`shared/schemas`**, **`shared/rule-context.d.ts`**: contratti condivisi.
+## Architettura
 
-## Data flow / state ownership
-- Il database Postgres è l'unica fonte di verità persistente per route, group, tag, rule, utenti.
-- Il router in memoria del Gateway è una **cache derivata**, mai la fonte di verità: viene sempre ricostruita da una query sulle route `enabled = true`. Qualsiasi mutazione dal Control Plane invalida e ricostruisce questa cache prima di rispondere con successo al client, cosi che una lettura successiva del Gateway veda sempre lo stato aggiornato in un singolo processo.
-- Il Tester non ha uno stato separato: esegue la stessa pipeline di matching/esecuzione del Gateway, chiamata in-process dalla Management API (nessuna duplicazione di logica).
+```
+browser ──► :4000 Dashboard + Management API ─┐
+                                              ├─ processo server ── SQLite (/data)
+frontend ─► :4001 Gateway ────────────────────┘      │        │
+                                                     │ IPC    │ API TypeScript
+                                              runner (1..n)   processo tsc nativo
+                                              isolated-vm
+```
 
-## Data model and migrations
-ORM: **Drizzle** (non Prisma) — schema tipizzato leggero, nessun client generato pesante, accesso SQL diretto comodo per l'update con controllo di versione. Migrazioni con `drizzle-kit`.
+Un container, un processo server, processi figli per eseguire il codice degli utenti e controllarne i tipi.
 
-Tabelle principali:
-- `users(id, email unique, password_hash, display_name, created_at)`
-- `environments(id, name)` — riga singola, seedata una volta in bootstrap; ogni risorsa sotto ha FK verso l'environment per non chiudere la porta a più environment in futuro, pur non esponendo nella UI alcuna gestione di environment multipli.
-- `groups(id, environment_id, name)`
-- `tags(id, environment_id, name)`
-- `mock_routes(id, environment_id, method, path, name, enabled, status_code, response_headers jsonb, response_body_template jsonb, group_id nullable FK, version int default 0, created_by FK users, updated_by FK users, created_at, updated_at)`
-- `mock_route_tags(mock_route_id FK, tag_id FK)` — tabella di join, molti-a-molti.
-- `dynamic_rules(id, environment_id, name, source_ts text, version int default 0, created_by FK, updated_by FK, created_at, updated_at)`, unique `(environment_id, name)`.
-- `sessions(id, user_id FK, expires_at, created_at)` — sessioni server-side, revocabili (vedi sezione Security).
+### Struttura del repo
+| Cartella | Contenuto |
+| --- | --- |
+| `apps/server` | Management API, Gateway, autenticazione, database, compilazione |
+| `apps/dashboard` | SPA React |
+| `packages/runner` | Processo sandbox e client IPC. Non importa niente da `apps/server` |
+| `packages/sdk` | Tipi e funzioni che gli handler importano da `mockme` |
+| `packages/contracts` | Schemi Zod e tipi condivisi tra server e dashboard |
 
-Vincolo critico: **indice unico parziale** su `mock_routes (environment_id, method, path) WHERE enabled = true`. Questo applica FR-03 a livello di database (difesa in profondità), non solo a livello applicativo, evitando race condition tra due creazioni concorrenti.
+Le cartelle `packages/{api,web,shared}` restano finché il milestone 2 non le sostituisce.
 
-Migrazioni: nessun dato di produzione preesistente; le migrazioni iniziali possono essere generate liberamente con `drizzle-kit generate` senza vincoli di compatibilità retroattiva.
+### Stack
+| Parte | Scelta | Versione vista il 23/12/2026 |
+| --- | --- | --- |
+| Runtime | Node.js | 26 |
+| HTTP | Hono + `@hono/node-server` | 5.0.5, 2.1.13 |
+| Database | SQLite, `better-sqlite3`, Drizzle | 13.2.0, 0.45.4 |
+| Autenticazione | Better Auth, `@better-auth/sso` per OIDC | 1.7.31 |
+| Sandbox | `isolated-vm` | 7.0.3 |
+| Tipi e bundle | TypeScript, esbuild | 7.1.2, 0.28.2 |
+| Dashboard | React, Vite, TanStack Router e Query, Tailwind, shadcn/ui, Monaco | 19.3.1, 8.4.5, 1.172.0, 5.108.9, 4.3.5 |
+| Validazione | Zod | 4.6.7 |
+| Lint e formato | Biome | da fissare |
+| Test | Vitest, Playwright | da fissare |
 
-## Interfaces and contracts
-Management API (prefisso `/api`, porta dedicata, richiede sessione autenticata salvo `/api/auth/login`):
-- `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`
-- `GET/POST /api/mock-routes`, `GET/PATCH/DELETE /api/mock-routes/:id`, `POST /api/mock-routes/:id/test` (esegue il Tester riusando l'engine del Gateway)
-- `GET/POST /api/groups`, `PATCH/DELETE /api/groups/:id`
-- `GET/POST /api/tags`, `PATCH/DELETE /api/tags/:id`
-- `GET/POST /api/dynamic-rules`, `GET/PATCH/DELETE /api/dynamic-rules/:id` (il salvataggio esegue il compile-gate server-side, vedi Security)
+## Componenti e responsabilità
+- **Management API** (`/api/*`, porta 4000): sessione utente, permessi, modifiche. Serve anche i file della dashboard. È l'unica a scrivere le configurazioni.
+- **Gateway** (porta 4001): risolve progetto, sessione, route e variante, applica CORS e limiti, chiama il runner, registra la richiesta. Non conosce gli utenti.
+- **Compilatore**: genera i tipi, controlla il progetto, crea i bundle e le source map.
+- **Pool di runner**: avvia, sorveglia e sostituisce i processi sandbox.
+- **Runner**: riceve bundle e dati, restituisce un risultato. Non riceve mai segreti, percorsi o riferimenti al database.
+- **Dashboard**: non contiene regole di sicurezza. Tutto è riverificato dal server.
 
-Forma errore standard: `{ error: { code, message, details? } }`. Codici rilevanti: `STALE_VERSION` (409, update ottimistico rifiutato, `details.currentVersion` incluso per permettere un reload mirato), `RULE_COMPILE_ERROR` (422, `details.diagnostics[]`), `RULE_EXECUTION_ERROR` (500, `details.ruleName`), `DUPLICATE_ACTIVE_ROUTE` (409).
+## Flussi
 
-Mock Gateway (porta dedicata, path esattamente come configurati, nessuna autenticazione): risponde con lo status/headers/body configurati sulla route matched; `404` altrimenti (nessun match o route disabled).
+### Richiesta a un mock
+1. Dal primo segmento del path si ricavano progetto e sessione: `/{slug}` o `/{slug}~{sessione}`. Il resto è il path della route.
+2. Se il resto inizia con `/__mockme/` si va alle [operazioni di sessione](#operazioni-di-sessione-sul-gateway).
+3. Si risolve la route sulla tabella in memoria della revisione corrente. OPTIONS senza route esplicita con gli header di preflight riceve 204; HEAD senza route esplicita usa GET.
+4. Si sceglie la variante: scelta della sessione, poi scenario attivo, poi predefinita.
+5. Variante statica: la risposta è già pronta, senza runner.
+6. Handler: si entra nella coda della sessione, si legge lo stato, si esegue nel runner, si salva lo stato se è cambiato, si esce dalla coda.
+7. Si attende il ritardo **fuori dalla coda**, si risponde e si aggiunge la richiesta alla cronologia.
 
-## Security and privacy
-**Trust boundary esplicita per le Dynamic Rules**, in linea con il requisito di prodotto: il codice utente non gira mai nel processo principale con accesso implicito a risorse dell'host.
+La coda per `(progetto, sessione)` garantisce FR-23 senza transazioni aperte durante l'esecuzione. Il prezzo è che gli handler della stessa sessione vanno uno alla volta, ognuno per al massimo 500 ms.
 
-Motore scelto: **isolated-vm**. Confermato via Context7 sulla documentazione corrente: un `ivm.Isolate` è un V8 heap separato con `memoryLimit` configurabile, un `Context` parte con un global scope **vuoto** (nessun accesso implicito a `require`, `process`, filesystem, rete finché non esplicitamente iniettato via `jail.setSync`), e `script.run(context, { timeout })` interrompe l'esecuzione oltre il timeout impostato. Questo soddisfa esattamente il requisito "la rule non deve ricevere accesso automatico a filesystem/env/process/moduli/rete".
+### Salvataggio
+Tutte le modifiche a route e file passano da un **changeset**, cioè un elenco di creazioni, modifiche ed eliminazioni con le versioni attese.
 
-Pipeline di esecuzione:
-1. Al salvataggio di una rule: transpilazione/type-check server-side del sorgente TS tramite il package `typescript` (`transpileModule` con `reportDiagnostics` o un `Program` dedicato); se ci sono errori, la rule non viene salvata come valida (`RULE_COMPILE_ERROR`). La validazione client-side in Monaco è solo un aiuto UX, mai l'unica barriera.
-2. A tempo di richiesta: il sorgente TS validato viene ri-transpilato a JS puro (strip dei tipi) con `esbuild.transformSync` (nessun nuovo type-check necessario qui, già garantito al salvataggio).
-3. Si crea un `Isolate` (con `memoryLimit`, es. 32–64MB) e un `Context` **per invocazione** (scelta deliberatamente semplice: nessun pooling nell'MVP, elimina ogni rischio di leak di stato tra richieste; da rivedere solo se la latenza diventa un problema reale a basso volume interno).
-4. Si inietta esclusivamente l'oggetto `context` (via `ivm.ExternalCopy(...).copyInto()`), nessun'altra API — né `console`, né `fetch`, né timer — salvo estensioni esplicite e deliberate in futuro.
-5. Si esegue con `timeout` (es. 50–200ms); errori di timeout, di memoria (`ArrayBuffer allocation failed`) ed eccezioni applicative vengono tutti catturati e mappati su `RULE_EXECUTION_ERROR`, senza mai propagare un crash al processo host.
+1. Validazione dei campi e delle versioni attese.
+2. Controllo dei tipi sull'intero progetto con le modifiche applicate in memoria.
+3. Bundle delle varianti toccate, direttamente o tramite file condivisi.
+4. Se cambia `state.ts`, esecuzione nel runner per ottenere il nuovo stato iniziale.
+5. Transazione unica: verifica che la revisione del progetto sia ancora quella controllata, scrittura, `revision + 1`.
+6. Sostituzione della tabella in memoria con un unico assegnamento.
 
-**Perché non altre opzioni** (dettagliato anche in Decisions and alternatives): `vm2` è deprecato e ha una storia nota di sandbox escape; `node:vm` è esplicitamente documentato come **non** un confine di sicurezza; un subprocess per invocazione darebbe isolamento OS-level ma con un costo operativo ingiustificato per un ambiente di utenti fidati interni che comunque richiede limiti tecnici hard — esattamente ciò che isolated-vm offre al giusto livello di costo/beneficio.
+Se al punto 5 la revisione è cambiata si riparte dal punto 1, fino a 3 volte, poi 409. Serve perché due modifiche valide da sole possono essere incompatibili insieme.
 
-**Vincolo derivato**: isolated-vm è un binding nativo su V8. Bun usa JavaScriptCore, non V8: **non è compatibile**. Questo determina la scelta di Node.js come runtime del processo `api` (vedi Decisions).
+Le sessioni esistenti tengono il proprio stato anche quando cambia `state.ts`: la dashboard segnala che non è allineato e propone il ripristino.
 
-Autenticazione dashboard: sessioni **server-side** (tabella `sessions`, cookie `httpOnly` + `secure` in produzione, firmato) invece di JWT stateless, per poter revocare immediatamente una sessione al logout — requisito minimo ma concreto, costo di implementazione trascurabile con Drizzle. Password hashate con `argon2` (o `bcrypt` se si preferisce una dipendenza più diffusa; argon2 è lo standard attuale raccomandato per nuovo codice).
+### Fonti di verità
+| Dato | Fonte | Copie |
+| --- | --- | --- |
+| Configurazione del progetto | SQLite | Tabella delle route in memoria, ricostruita all'avvio |
+| Bundle | SQLite | Memoria del runner, per hash |
+| Stato di sessione | SQLite | Nessuna: letto a ogni handler |
+| Testo non ancora salvato | Browser (`localStorage`) | Nessuna |
 
-Provisioning account (Recommended, confermabile, non bloccante): nessun self-service signup nell'MVP; account creati via script/CLI amministrativo (`pnpm --filter api run create-user`). Evita di costruire flussi di reset password/email nell'MVP senza impedire una migrazione a SSO in futuro (basta aggiungere un provider di sessione alternativo).
+## Modello dati
+Identificativi UUIDv7, date in millisecondi UTC. `user`, `session`, `account` e `verification` appartengono a Better Auth.
 
-Il Mock Gateway non richiede autenticazione (per design di prodotto): è assunto operare in un deployment trusted/interno; qualunque protezione futura (API key, network policy) è esplicitamente fuori scope.
+| Tabella | Campi principali | Vincoli |
+| --- | --- | --- |
+| `user_profile` | `user_id`, `is_admin` | L'ultimo admin non si può rimuovere |
+| `invite` | hash del token, ruolo, progetto, scadenza, uso | Monouso |
+| `project` | `slug`, nome, `revision`, scenario predefinito, header da nascondere | `slug` unico, `[a-z0-9-]{1,40}` |
+| `project_member` | `project_id`, `user_id`, `role` | Chiave doppia |
+| `route` | metodo, path, chiave di conflitto, nome, gruppo, tag, accesa, `version` | Unico `(project, metodo, chiave)` tra le accese |
+| `variant` | `route_id`, nome, tipo, risposta statica o sorgente, bundle, source map, `default`, origine, `version` | Una sola predefinita per route |
+| `file` | percorso (`state.ts`, `lib/**`), sorgente, `version` | Unico `(project, percorso)` |
+| `scenario`, `scenario_variant` | nome; route → variante | Unico `(scenario, route)` |
+| `mock_session` | nome, stato JSON, revisione dello stato iniziale, scenario, ultimo uso | Unico `(project, nome)` |
+| `session_variant` | route → variante per una sessione | Unico `(sessione, route)` |
+| `request_log` | esito, durata, richiesta, risposta, log, errore | Ultime 500 per progetto, 24 ore |
 
-## External dependencies
-- `hono`, `@hono/node-server`, `@hono/zod-validator` — framework HTTP, adapter Node, validazione.
-- `drizzle-orm`, `drizzle-kit`, driver Postgres (`postgres` o `pg`).
-- `isolated-vm` — sandbox di esecuzione (richiede build nativa: verificare in CI/Docker la presenza di toolchain C++ compatibile con la versione Node scelta).
-- `typescript` — compile-gate server-side delle rules.
-- `esbuild` — transpilazione veloce a runtime.
-- `zod` — schemi condivisi.
-- `@monaco-editor/react` (+ `monaco-editor`) — editor TS con diagnostica/autocomplete in `web`.
-- `@tanstack/react-query` — data fetching/cache lato client per la Management API.
-- `argon2` — hashing password.
-- `vitest`, `@testing-library/react`, (opzionale) `@playwright/test` — testing.
+La chiave di conflitto è il path con i nomi dei parametri rimossi, così `/ordini/:id` e `/ordini/:codice` risultano uguali. `variant` esiste dal milestone 2, anche se gli scenari arrivano nel 4: aggiungerla dopo costringerebbe a migrare.
 
-Nessuna di queste introduce infrastruttura aggiuntiva (code, cache esterne, message broker): coerente con l'indicazione di non aggiungere componenti senza necessità concreta.
+SQLite usa WAL, `foreign_keys=ON` e `busy_timeout`. Le migrazioni Drizzle partono all'avvio, prima di aprire le porte, dopo una copia automatica del database. Se una migrazione fallisce il server non parte. Per tornare indietro si ripristinano copia e immagine precedente: non ci sono migrazioni inverse.
 
-## Failure and recovery behavior
-- Nessuna route attiva corrispondente → Gateway risponde `404` puro.
-- Route `disabled` → trattata identicamente a "nessun match" (`404`).
-- Rule con placeholder che referenzia un nome di rule inesistente → errore di configurazione controllato (`RULE_EXECUTION_ERROR` o un codice dedicato `UNKNOWN_RULE`), mai un placeholder letterale lasciato nel body.
-- Timeout/memory-limit/eccezione a runtime di una rule → risposta di errore controllata sul Gateway; l'errore è isolato alla singola richiesta/route (nuovo Isolate per invocazione: nessuno stato condiviso che possa propagare il guasto ad altre richieste concorrenti).
-- Update con `version` non corrente → `409 STALE_VERSION`, nessuna scrittura avviene; il client deve ricaricare lo stato corrente prima di ritentare.
+## Interfacce e contratti
 
-## Performance / concurrency / scaling
-Volume atteso basso (team interno): esecuzione sincrona per richiesta, un Isolate per invocazione, pool di connessioni Postgres piccolo (5–10) sono scelte adeguate senza ottimizzazioni premature.
+### Handler
+```ts
+interface MockContext<Body, Params, State> {
+  method: string
+  path: string
+  params: Params
+  query: Record<string, string | string[] | undefined>
+  headers: Record<string, string | undefined> // nomi minuscoli
+  cookies: Record<string, string | undefined>
+  body: Body
+  state: State                                // modificabile
+  session: string
+  reply(status: number, body?: unknown, options?: {
+    headers?: Record<string, string | string[]>
+    delay?: number
+  }): Reply
+}
+```
 
-**Limite noto e documentato**: la cache del router in memoria è per-processo. Se in futuro il processo `api` venisse scalato su più istanze, una mutazione su un'istanza non invaliderebbe automaticamente la cache delle altre. Per l'MVP (deployment a singola istanza, uso interno) questo non è un problema; se necessario in futuro, la soluzione più semplice è un polling leggero di un contatore di versione condiviso (o `LISTEN/NOTIFY` di Postgres), non richiesto ora.
+- Body in ingresso: JSON, form URL-encoded, testo; form multipart con campi e metadati dei file, senza contenuto. JSON non valido risponde 400 prima dell'handler.
+- Body in uscita: un valore JSON diventa `application/json`; una stringa con `content-type` esplicito resta testo; `undefined` significa senza body.
+- Stato e risposta devono essere serializzabili in JSON. Altrimenti è un errore dell'handler.
+- `console.log` finisce nella cronologia. `mockme` esporta `defineState`, `uuid`, `random` e, dal milestone 4, `fake`.
 
-## Observability and operations
-Logging strutturato (stdout, formato JSON) su ogni richiesta del Gateway: `{ timestamp, method, path, matchedRouteId | null, statusCode, durationMs }`. Questo formato è scelto deliberatamente identico a ciò che servirà al futuro Request Inspector, cosi che quella funzionalità post-MVP aggiunga solo persistenza+UI sopra un evento che esiste già, senza ridisegnare la pipeline di logging.
+### Tipi generati
+Ogni progetto è un albero virtuale di file, uguale nel server, in Monaco e nella futura CLI:
 
-## Deployment and rollout
-Docker Compose (Recommended, confermabile): un servizio Postgres, un servizio `api` (espone entrambe le porte, Management API e Gateway), build statica di `web` servita da un semplice static file server (anche lo stesso processo Hono può servirla). Nessun bisogno di orchestrazione multi-nodo per l'MVP. Nessun dato preesistente da migrare: il primo deploy parte da schema vuoto + seed dell'environment singleton + creazione del primo utente admin via script.
+```
+state.ts
+lib/prezzi.ts
+routes/<route>/$types.ts      generato: params dal path, body da OpenAPI, state da state.ts
+routes/<route>/<variante>.ts
+```
 
-**Requisito operativo aggiunto in M6**: il processo `api` deve girare sotto un supervisore con riavvio automatico (systemd `Restart=always`, pm2, o la policy di restart nativa di Docker/Compose `restart: unless-stopped`, già usata per `postgres` in questo file e da estendere anche al servizio `api`). Motivo concreto: `onCatastrophicError` di isolated-vm (vedi "Security and privacy") chiama deliberatamente `process.abort()` quando V8 segnala che un isolate ha perso l'integrità in modo irrecuperabile — un evento raro ma per cui continuare a servire richieste sarebbe più rischioso di un riavvio controllato. Questo è comunque un requisito implicito per qualunque servizio Node in produzione; qui è reso esplicito perché è l'unico punto del codice che termina deliberatamente il processo.
+`import { mock } from "./$types"` dà a ogni route i propri tipi senza variabili globali in conflitto. Si importano solo file del progetto e `mockme`.
 
-## Testing strategy
-- **Unit (Vitest)**: risoluzione placeholder (whole-match preserva tipo, substring interpola a stringa, placeholder sconosciuto → errore controllato, nesting profondo), matching method+path con path params, logica di controllo versione ottimistica, validazione Zod ai bordi.
-- **Sicurezza sandbox (Vitest, dedicato)**: una rule non può leggere `process`, `require`, filesystem, variabili d'ambiente, rete (assert che risultino `undefined`/lancino); un loop infinito termina per `timeout` senza bloccare il processo host; un memory-bomb produce un errore controllato senza crash del processo; due esecuzioni concorrenti (una che fallisce, una valida) non si influenzano a vicenda.
-- **Integrazione (Vitest + Postgres reale, es. via Testcontainers o servizio Docker Compose dedicato ai test)**: ciclo di vita CRUD completo di route/group/tag/rule attraverso la Management API; scenario di conflitto 409; richiesta end-to-end sul Gateway per route statiche e dinamiche, su tutti i method supportati, con path params, query params, status/headers custom, `404` per route assente o disabled.
-- **Frontend (Vitest + Testing Library)**: form dell'editor di route, pannello Tester (costruzione richiesta e rendering risposta/errori), filtri e ricerca in dashboard.
-- **End-to-end (opzionale, Playwright)**: il golden path esplicitamente citato dalla visione di prodotto — login → nuova route statica → chiamata reale via Gateway → route dinamica → verifica nel Tester.
-- **Manuale**: comportamento di autocomplete/diagnostica live di Monaco (basso valore nell'automatizzare oltre "l'array di diagnostica non è vuoto per codice invalido", già coperto a livello di compile-gate server-side).
+### Management API
+JSON sotto `/api`, client tipizzato di Hono, schemi in `packages/contracts`. Le operazioni principali:
 
-## Decisions and alternatives
+| Operazione | Ruolo minimo |
+| --- | --- |
+| `GET /projects`, `GET /projects/:id` | viewer |
+| `POST /projects/:id/changes` | editor |
+| `POST /projects/:id/check` (tipi, senza salvare) | editor |
+| `POST /projects/:id/test` | editor |
+| `POST /projects/:id/import`, con `dryRun` | editor |
+| `POST /projects/:id/sessions/:name/{reset,scenario,variant}` | viewer |
+| `GET /projects/:id/requests`, `/requests/stream` (SSE) | viewer |
+| `/projects/:id/members`, impostazioni, eliminazione | owner |
+| `POST /projects`, inviti all'istanza | admin |
 
-**Decisione: Node.js (non Bun) come runtime del processo `api`.**
-Perché: `isolated-vm`, il motore di sandboxing scelto per soddisfare il requisito esplicito di isolamento sicuro delle Dynamic Rules, è un binding nativo su V8. Bun usa JavaScriptCore internamente, non V8, quindi `isolated-vm` non può funzionare su Bun.
-Alternative considerate: Bun + `quickjs-emscripten` (QuickJS compilato in WASM, portabile su qualunque runtime JS inclusi Bun/Deno/browser). Scartata per l'MVP perché introduce un motore JS interamente separato (overhead di esecuzione maggiore, meno maturo/battle-tested per questo caso d'uso specifico) quando isolated-vm risolve lo stesso problema in modo più diretto una volta fissato Node come runtime.
-Trade-off: si rinuncia alla scelta di runtime "più moderna"/Bun in favore della sicurezza e maturità del sandboxing, requisito esplicitamente non negoziabile del prodotto.
+Errori: `{ error: { code, message, details? } }`. Codici stabili: `VALIDATION`, `TYPE_ERRORS` (422, con file, riga, colonna), `ROUTE_CONFLICT`, `STALE_VERSION` (409), `FORBIDDEN`, `NOT_FOUND`.
 
-**Decisione: isolated-vm come motore di sandboxing.**
-Perché: isolamento V8-level con context globale vuoto by default, `memoryLimit` e `timeout` nativi, libreria matura e ampiamente usata proprio per questo scenario (eseguire codice utente non fidato dentro un processo Node fidato).
-Alternative considerate: `vm2` (deprecato, storia nota di sandbox escape — scartato); `node:vm` (esplicitamente non un confine di sicurezza secondo la documentazione Node — scartato); subprocess dedicato per invocazione con limiti OS (cgroups/ulimit) — isolamento più forte ma costo operativo/latenza ingiustificato per un requisito di "utenti fidati interni" con limiti tecnici hard, non per difendersi da un attaccante esterno.
+### Errori del Gateway
+Stesso formato più l'header `x-mockme-error: <codice>`, così un 500 simulato non si confonde con uno di MockMe.
 
-**Decisione: Hono RPC (`hc<AppType>()`) invece di un layer contratti separato (es. tRPC, ts-rest, OpenAPI codegen).**
-Perché: elimina la duplicazione manuale di tipi richiesta dal requisito di prodotto senza aggiungere una dipendenza ulteriore, dato che il backend è già Hono; confermato che questo pattern non richiede alcun passo di code-generation.
-Alternative considerate: ts-rest/tRPC (aggiungono un layer di astrazione ridondante sopra un framework — Hono — che offre già questa garanzia nativamente); OpenAPI + codegen (più cerimonia, utile principalmente se serve un contratto consumabile da client esterni non-TS, non richiesto nell'MVP).
+| Codice | Status |
+| --- | --- |
+| `PROJECT_NOT_FOUND`, `ROUTE_NOT_FOUND` (con suggerimenti) | 404 |
+| `INVALID_BODY` | 400 |
+| `BODY_TOO_LARGE` | 413 |
+| `HANDLER_ERROR`, `INVALID_REPLY`, `STATE_TOO_LARGE` | 500 |
+| `HANDLER_TIMEOUT`, `HANDLER_MEMORY` | 500 |
+| `SESSION_LIMIT` | 429 |
+| `BUSY` | 503 |
 
-**Decisione: router del Gateway ricostruito e sostituito atomicamente ad ogni mutazione ("rebuild-and-swap"), costruito sopra il router nativo di Hono.**
-Perché: il router di Hono è pensato per la registrazione append-only e supporta già nativamente path params (`:id`) con matching efficiente; ricostruirlo interamente ad ogni mutazione evita di reimplementare un matcher custom (es. con `path-to-regexp`) e resta economico alla scala attesa (centinaia di route, mutazioni non frequenti rispetto alle letture).
-Alternative considerate: matcher custom con `path-to-regexp` (dipendenza aggiuntiva senza reale beneficio dato che Hono offre già questa funzionalità); mutazione incrementale del router (non supportata in modo pulito dall'API pubblica di Hono).
+### Operazioni di sessione sul Gateway
+- `POST /{slug}~{sessione}/__mockme/reset`
+- `POST /{slug}~{sessione}/__mockme/scenario` con `{ "name": "…" }` oppure `null`
 
-**Decisione: Drizzle ORM invece di Prisma.**
-Perché: schema tipizzato leggero, nessun client generato pesante da mantenere in sync, accesso SQL comodo per l'update condizionato su `version` richiesto dalla concorrenza ottimistica.
-Alternative considerate: Prisma (valida alternativa, più familiare per alcuni team, ma più pesante e con un client generato che aggiunge un passo di build in più senza benefici concreti qui).
+Sulla sessione comune rispondono 403. Il prefisso `/__mockme/` è riservato e nessuna route può usarlo.
 
-**Decisione: sessioni server-side invece di JWT stateless.**
-Perché: revoca immediata al logout con costo di implementazione trascurabile (una tabella in più), requisito minimo di audit già soddisfatto da `created_by`/`updated_by`.
-Alternative considerate: JWT firmato stateless (più semplice da scalare su più istanze, ma non revocabile senza un layer di blacklist che ne annulla il vantaggio principale).
+### CORS
+Il Gateway riflette `Origin`, consente credenziali e gli header richiesti, espone tutti gli header della risposta e aggiunge `Vary: Origin`. Vale anche per gli errori, altrimenti il browser li nasconderebbe. Se un handler imposta un header CORS, vince il suo. La Management API non abilita il CORS.
 
-## Open technical blockers
-Nessun blocco tecnico non risolvibile con le informazioni disponibili. Le due voci in "Open product decisions" del product-spec (provisioning account, target di deployment) hanno un default raccomandato qui sopra e non bloccano l'inizio dell'implementazione.
+### Limiti
+| Limite | Valore iniziale |
+| --- | --- |
+| CPU di un handler / tempo totale | 200 ms / 500 ms |
+| Memoria di un isolate | 32 MB |
+| Attesa del processo principale prima di uccidere il runner | 2 s |
+| Body in ingresso / in uscita | 1 MB / 5 MB |
+| Stato di una sessione | 1 MB |
+| Sessioni con nome per progetto | 200 |
+| Handler in coda per sessione | 50 |
+| Ritardo massimo | 30 s |
+| Controllo dei tipi | 10 s |
+| Body conservato in cronologia | 64 KB |
+
+## Sicurezza e privacy
+
+### Confini di fiducia
+1. **Internet → Gateway**: nessuna autenticazione, per scelta. Valgono i limiti qui sopra. Per restringere l'accesso si usano rete o reverse proxy.
+2. **Browser → Management API**: sessione Better Auth, permessi controllati a ogni operazione, `Origin` verificato su ogni modifica.
+3. **Codice dell'editor → server**: il confine più delicato.
+
+### Sandbox
+- Un isolate nuovo per ogni richiesta. Nessun oggetto di `isolated-vm` passa al codice dell'utente; entrano ed escono solo dati copiati.
+- Il runner parte con ambiente vuoto e con i permessi di Node ridotti (`--permission`): legge solo la propria cartella, niente rete, scrittura o processi figli.
+- Se il runner non risponde, il processo principale lo uccide e ne avvia un altro.
+
+`isolated-vm` è in manutenzione e il suo README raccomanda di usarlo in un processo separato. `--permission` però non ferma chi sfruttasse una falla nativa di V8: quel codice girerebbe con lo stesso utente del server e potrebbe leggere il volume. Per questo vale l'assunzione A-01, e il protocollo IPC non presuppone la stessa macchina: chi vuole più isolamento potrà mettere il runner in un container senza volume. L'interfaccia `HandlerRuntime` permette anche di cambiare motore.
+
+### Compilatore
+Riceve un file system virtuale che contiene solo il progetto, `mockme` e le librerie standard di TypeScript. esbuild risolve gli import solo da quell'albero. Un controllo che supera il limite viene interrotto e il processo riavviato.
+
+### Cookie e hostname
+I cookie si condividono tra porte dello stesso host. Se dashboard e mock usassero lo stesso hostname, il cookie di accesso arriverebbe al Gateway e un handler potrebbe leggerlo. Difese:
+- hostname diversi obbligatori in produzione; il server controlla le due URL configurate e si rifiuta di partire se coincidono, salvo `ALLOW_SHARED_HOST=true`;
+- il Gateway toglie comunque i cookie della dashboard da richieste, cronologia e `Set-Cookie`.
+
+### Dati
+- Header sensibili nascosti prima della scrittura, non solo in visualizzazione. I body non sono analizzati: la dashboard lo dice, e un progetto può disattivarne il salvataggio.
+- Token di invito e configurazione salvati come hash, monouso, con scadenza.
+- `MOCKME_SECRET` è obbligatorio e non viene mai scritto nei log.
+- Il proxy (FR-34) e i webhook (FR-37) accettano solo host in un elenco deciso dall'admin. Elenco vuoto: funzione spenta. L'indirizzo si verifica anche dopo la risoluzione DNS e a ogni redirect.
+
+## Errori e ripristino
+| Situazione | Comportamento |
+| --- | --- |
+| Runner morto | La richiesta in corso fallisce, il pool ne avvia un altro. Nessun nuovo tentativo automatico |
+| Tutti i runner occupati | Attesa breve in coda, poi `BUSY` |
+| Compilatore non disponibile | I mock continuano a rispondere. Si bloccano solo i salvataggi di codice |
+| Disco pieno | Le risposte statiche continuano. Handler che modificano lo stato e salvataggi danno errore |
+| Scrittura della cronologia fallita | La risposta parte lo stesso, l'errore va nei log |
+| Client disconnesso durante il ritardo | Il ritardo si annulla. Lo stato già salvato resta |
+| Arresto del container | Niente nuove richieste, attesa di quelle in corso fino a 10 s, chiusura del database |
+
+## Prestazioni
+Misure della prova del 23 dicembre 2026, su un laptop con Node 26.15.0. Indicano la fattibilità, non sono garanzie:
+
+| Prova | Risultato |
+| --- | --- |
+| Handler asincrono in isolate nuovo, processo separato | 4–7 ms; 14 ms nella sola misura letta con permessi ridotti |
+| Controllo completo di 300 route con `$types` propri | circa 960 ms a freddo |
+| Modifica di una route su 300 | circa 310 ms |
+| Modifica di `state.ts` che rompe tutte le 300 route | circa 640 ms, con tutti gli errori riportati |
+
+Obiettivi per la 1.0 su 2 CPU e 300 route: risposta statica entro 10 ms al 95° percentile, handler semplice entro 50 ms con 20 richieste contemporanee su sessioni diverse, salvataggio entro 2 s. Un isolate per richiesta resta la scelta finché questi obiettivi sono rispettati.
+
+L'editor usa il motore TypeScript di Monaco per i suggerimenti immediati. Fa fede sempre il controllo del server.
+
+## Operatività
+- Log JSON su stdout, con identificativo della richiesta e senza body né header.
+- `GET :4000/api/health` controlla database, runner e compilatore. Il Gateway non ha un health check: ogni path appartiene agli utenti.
+- `mockme backup <file>` crea una copia coerente a server acceso. `mockme restore <file>` richiede il server spento.
+- Pulizia di cronologia e sessioni all'avvio e ogni ora.
+
+## Distribuzione
+Immagine Docker per amd64 e arm64, utente non root, volume `/data`. Il volume deve essere un disco locale: SQLite in WAL non funziona bene su file system di rete.
+
+| Variabile | Significato |
+| --- | --- |
+| `MOCKME_SECRET` | Obbligatoria. Firma delle sessioni |
+| `DASHBOARD_URL`, `GATEWAY_URL` | Obbligatorie in produzione |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Facoltative |
+| `RUNNER_COUNT` | Predefinito 2 |
+| `PROXY_ALLOWED_HOSTS` | Dal milestone 6, vuota |
+
+Il compose di esempio contiene MockMe. La documentazione mostra un reverse proxy con TLS: un frontend in HTTPS non può chiamare un mock in HTTP.
+
+## Strategia di test
+| Livello | Cosa copre |
+| --- | --- |
+| Unit | Matching e conflitti, scelta della variante, generazione dei tipi, header nascosti |
+| Contratto handler | Ogni esempio della documentazione compila e risponde come dichiarato |
+| Sicurezza del runner | Fughe della prima versione, `constructor`, `__proto__`, cicli, microtask infiniti, promise mai risolte, memoria, rete, file, ambiente |
+| Sicurezza del compilatore | Import fuori progetto, `/// <reference>`, percorsi con `..`, tipi che esplodono |
+| Integrazione | API e Gateway con SQLite vero su file temporaneo: permessi per ogni ruolo e operazione, changeset, concorrenza, riavvio |
+| End-to-end | Playwright sull'immagine Docker: AC-01–AC-14, con una pagina su un'altra origine per il CORS |
+| Accessibilità | Controllo automatico sulle schermate principali e percorso completo da tastiera |
+| Carico | Obiettivi di prestazione, prima della 1.0 |
+
+Ogni criterio di accettazione ha almeno un test che ne riporta l'ID nel nome.
+
+## Decisioni e alternative
+| Decisione | Perché | Alternative e costo |
+| --- | --- | --- |
+| Un handler decide tutta la risposta | Un solo concetto copre status, header, body e stato | Placeholder `{{nome}}`: più immediati per un singolo valore, ma non scelgono lo status. Le risposte statiche coprono i casi semplici |
+| SQLite, istanza singola | Un container e un volume; scritture poche e brevi | Postgres: più istanze, ma un servizio in più per tutti |
+| Sessione nel base URL | Il frontend cambia una variabile e basta; nessuna preflight in più | Solo header: richiede codice. Cookie: bloccati facilmente tra siti diversi |
+| Prefisso nel path, non sottodominio | Funziona senza DNS e certificati wildcard | Sottodominio: più fedele per cookie e redirect assoluti, arriva con FR-42 |
+| Stato in un file TypeScript | Il tipo si ricava dai dati, senza scrivere uno schema | JSON con schema: due cose da tenere allineate |
+| Controllo dell'intero progetto a ogni salvataggio | Un file condiviso può rompere altre route; costa meno di un secondo a 300 route | Solo il file modificato: più veloce, ma lascia mock rotti |
+| `isolated-vm` in un processo separato | Isolate V8 completi, limiti di CPU e memoria, provato su Node 26 | QuickJS in WebAssembly: isolamento migliore, più lento e con meno compatibilità. È il ripiego. `node:vm` non è una sandbox |
+| Ruoli in tabelle proprie | Better Auth si occupa solo dell'identità; i permessi restano semplici da leggere e testare | Plugin organization: meno codice iniziale, ma piega "organizzazione" a significare "progetto" |
+| SPA servita dal server | Nessun contenuto da indicizzare, un solo artefatto | SSR: complessità senza vantaggi qui |
+| Biome | Non dipende dall'API di TypeScript, cambiata con la 7 | ESLint con `typescript-eslint`: più regole, ma da verificare con TypeScript 7.1 |
+
+## Da verificare nel milestone 1
+Nessuno blocca l'inizio. Ognuno ha un ripiego.
+
+| Punto | Ripiego |
+| --- | --- |
+| Interruzione di un controllo dei tipi troppo lungo con l'API asincrona | Compilatore in un processo figlio nostro, ucciso alla scadenza |
+| `isolated-vm`, `better-sqlite3` e `--permission` nell'immagine Docker, amd64 e arm64. Fuori da Docker il caricamento di `isolated-vm` richiede anche la lettura di `/etc/alpine-release` | Immagine Debian slim, permessi in lettura aggiuntivi e documentati |
+| Better Auth con Hono 5 e Drizzle su SQLite | Montaggio diretto dell'handler `Request`/`Response` |
+| Monaco con `$types` virtuali per route | Tipi inviati dal server alla sola route aperta |
+| Riga giusta negli errori attraverso bundle e source map | Un bundle non minimizzato con mappa per file |
+
+## Blocchi tecnici
+Nessuno.
+
+## Fonti
+- [API di TypeScript 7.1](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/)
+- [isolated-vm](https://github.com/laverdet/isolated-vm)
+- [Confronto Mockoon](https://mockoon.com/compare/microcks/), [confronto WireMock](https://docs.wiremock.io/concepts/comparison.md), [Mokapi](https://github.com/marle3003/mokapi)

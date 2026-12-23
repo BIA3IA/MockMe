@@ -1,133 +1,204 @@
-# MockMe — Product Specification
+# MockMe 2 — Specifica di prodotto
 
 ## Status
-Ready for implementation
+Pianificazione completa. Il primo milestone può partire; resta da scegliere la licenza prima della 1.0 (vedi [Decisioni aperte](#decisioni-di-prodotto-aperte)).
 
-## Problem
-Durante lo sviluppo frontend, l'integrazione tra servizi, i test e la prototipazione, un client deve spesso lavorare contro un'API che non esiste ancora, è incompleta, instabile o difficile da portare in determinati stati. Costruire un backend temporaneo ad-hoc per ogni caso è lento e viene rifatto ogni volta da zero.
+Sostituisce la specifica della prima versione, che si legge ancora con `git show 790f76b:docs/product-spec.md`. I numeri `FR` ripartono da capo: quelli citati in `progress.md` si riferiscono alla versione vecchia.
 
-## Outcome
-Un team di developer può definire in pochi secondi un endpoint HTTP realmente interrogabile che risponde in modo statico, e può far evolvere la stessa route verso un comportamento dinamico (dipendente da path/query/body/header della richiesta) scrivendo piccole regole TypeScript, senza mai dover implementare un backend reale.
+## Problema
+Chi sviluppa un frontend lavora spesso contro un'API che non c'è ancora, è incompleta, o non si riesce a portare nello stato che serve (errore, lista vuota, utente bloccato).
 
-## Users and actors
-- **Developer del team**: crea, modifica, disabilita, elimina ed esegue query verso Mock Route. Utente principale della dashboard.
-- **Frontend/QA developer**: consuma il Mock Gateway da un'applicazione client in sviluppo, senza mai accedere alla dashboard.
-- **Sistema (Mock Gateway)**: attore non umano che riceve richieste HTTP reali e produce risposte mockate.
+I mock statici si preparano in fretta ma non reagiscono alla richiesta. Gli strumenti che simulano comportamenti lo fanno per lo più con condizioni da compilare in un modulo o con template dentro il JSON, scomodi appena la logica cresce e senza controllo dei tipi.
 
-Tutti gli utenti umani autenticati appartengono allo stesso, unico environment condiviso (nessuna organizzazione, workspace o tenant separato nell'MVP).
+La prima versione di MockMe ha lo stesso limite. Una rule TypeScript calcola solo pezzi del body tramite `{{nome}}`: non può scegliere lo status, quindi un login non può rispondere 200 o 401 a seconda della password. Mancano inoltre progetti separati, uno stato che duri tra due richieste e il CORS sulle porte dei mock.
 
-## Scope
-- Autenticazione individuale su un unico environment condiviso.
-- CRUD completo di Mock Route: method, path (con path params), nome, stato enabled/disabled, response status/headers/body JSON, Group singolo, Tags multipli.
-- Path parameters e query parameters resi disponibili al matching e alle Dynamic Rules.
-- Response statiche senza alcuna programmazione richiesta.
-- Dynamic Rules TypeScript riutilizzabili, referenziate tramite placeholder `{{name}}` nel response body, con sostituzione tipizzata (non solo stringhe).
-- Contesto di richiesta completo esposto alle rules (method, path, params, query, headers, body, timestamp).
-- Sandboxing sicuro dell'esecuzione delle rules, con timeout e limiti di memoria.
-- Organizzazione tramite Group (flat, uno per route) e Tags (multipli).
-- Ricerca e filtri in dashboard (path/nome, method, group, tag, stato).
-- Mock Gateway HTTP reale, separato dalle management API, senza autenticazione, che risolve method+path verso una route attiva.
-- Tester integrato per costruire ed eseguire richieste verso una route direttamente dall'editor.
-- Concorrenza ottimistica sugli update (nessuna sovrascrittura invisibile).
-- Audit minimo: chi ha creato/modificato l'ultima volta ciascuna risorsa.
+## Risultato atteso
+Un team installa MockMe sul proprio server con un container. Un frontend cambia solo il base URL e parla con un'API finta che si comporta come quella vera. Chi scrive un mock lo fa in TypeScript con autocompletamento, e un errore di tipo si vede prima di salvare. Due persone usano lo stesso server senza rovinarsi i dati.
 
-## Non-goals
-Esplicitamente fuori dall'MVP (da rivalutare solo dopo aver validato il core):
-- Multi-tenancy, organizzazioni, workspace multipli, billing.
-- RBAC granulare (owner/admin/editor/viewer): tutti gli utenti autenticati hanno gli stessi permessi.
-- Gruppi annidati (nested folders).
-- Scenarios multipli per la stessa route (success/error/slow/ecc.).
-- Simulazione di latenza/network conditions.
-- Request matching avanzato su body/header/query (oltre al semplice method+path).
-- CRUD collections stateful / stato persistente delle entità mockate.
-- Fake authentication, pagination helper, random data generator dedicati.
-- Request history / Request Inspector persistente (fortemente raccomandato subito dopo l'MVP, non incluso in questa versione).
-- Versioning delle route, import/export OpenAPI, GraphQL mocking, WebSocket mocking.
-- Collaborative editing realtime.
-- Protezione del Mock Gateway con API key/Bearer/network policy (deployment assunto trusted/interno).
+Self-hosting, login e ruoli li offrono già altri, per esempio [Mockoon Pro](https://mockoon.com/pricing/). MockMe si distingue per tre cose insieme: **handler TypeScript tipizzati**, **sessioni isolate** e **codice aperto**.
 
-## User flows
+## Utenti e attori
+| Attore | Cosa fa | Login |
+| --- | --- | --- |
+| Admin dell'istanza | Installa, invita, crea progetti, configura l'accesso | Sì |
+| Owner del progetto | Gestisce membri e impostazioni del progetto | Sì |
+| Editor | Crea e modifica route, codice e scenari | Sì |
+| Viewer | Consulta il progetto e la cronologia, usa le sessioni | Sì |
+| Frontend, test automatico, app mobile | Chiama i mock via HTTP | **No** |
 
-### Flow: Quickstart — creare una route statica
-1. L'utente autenticato apre la dashboard e clicca "Nuova route".
-2. Seleziona method (es. `GET`), inserisce path (es. `/health`), nome opzionale.
-3. Inserisce status code (`200`) e response body JSON (`{"status":"ok"}`).
-4. Salva. La route appare enabled nella lista.
-5. L'utente copia l'URL del Mock Gateway + path e la interroga con un client HTTP reale, ottenendo la risposta configurata.
+## Concetti
+- **Progetto**: un'API finta con il suo indirizzo, le sue route e il suo stato.
+- **Route**: metodo e path, per esempio `GET /ordini/:id`.
+- **Variante**: uno dei modi in cui una route può rispondere, statico o in TypeScript. Ogni route ne ha almeno una.
+- **Handler**: la funzione TypeScript di una variante. Decide l'intera risposta.
+- **Stato**: i dati del progetto che gli handler leggono e modificano.
+- **Scenario**: una scelta di varianti con un nome, per esempio "pagamento rifiutato".
+- **Sessione**: una copia di stato e scenario riservata a chi la usa.
 
-Stati da gestire: path/method mancanti (validazione bloccante), path+method già attivo su un'altra route (errore bloccante al salvataggio), salvataggio riuscito (conferma + redirect all'editor).
+## Ambito
+La **1.0** comprende FR-01–FR-33. FR-34–FR-42 arrivano dopo e sono già ordinati nella [roadmap](roadmap.md).
 
-### Flow: Creare una route dinamica
-1. L'utente crea una route (es. `POST /login`).
-2. Nel body della risposta inserisce placeholder, es. `{"token": "{{authToken}}", "user": "{{currentUser}}"}`.
-3. Crea (o riusa) le Dynamic Rules `authToken` e `currentUser`, scrivendo codice TypeScript che legge `request.body`.
-4. L'editor segnala eventuali errori di compilazione prima del salvataggio.
-5. L'utente usa il Tester integrato per verificare il comportamento con diversi body di richiesta.
-6. Salva la route. Il Mock Gateway ora risponde eseguendo le rules ad ogni richiesta reale.
+## Fuori ambito
+- gRPC, Kafka, SOAP e altri protocolli non HTTP.
+- Test di carico e contract testing.
+- Servizio cloud gestito, fatturazione, più organizzazioni nella stessa istanza.
+- Più istanze di MockMe sullo stesso database.
+- Pacchetti npm qualsiasi dentro gli handler.
+- Migrazione dei dati dalla prima versione.
+- Protezione dei mock con login o chiave: chi raggiunge la porta può chiamarli.
 
-Stati da gestire: rule che non compila (blocco salvataggio, errore visibile inline), rule che referenzia un nome placeholder inesistente (errore di configurazione controllato), errore runtime della rule durante l'esecuzione reale (risposta di errore controllata, non crash del processo, errore visibile nel Tester/Inspector).
+## Flussi
 
-### Flow: Modifica concorrente
-1. Due developer aprono la stessa route in editor.
-2. Il primo salva una modifica.
-3. Il secondo tenta di salvare una modifica basata sulla versione precedente.
-4. Il sistema rifiuta l'update (conflitto di versione) e la UI informa l'utente che la route è stata modificata da qualcun altro, offrendo di ricaricare.
+### Prima installazione
+1. L'admin avvia il container. Nei log compare un link monouso di configurazione.
+2. Apre il link, crea il proprio account, crea il primo progetto.
+3. Vede il base URL del progetto e una route di esempio già funzionante.
 
-### Flow: Ricerca e disabilitazione
-1. L'utente cerca una route parziale (es. `/internal/student/reservations`).
-2. Filtra ulteriormente per method e/o group e/o tag.
-3. Trova la route, la disabilita temporaneamente senza eliminarla.
-4. Il Mock Gateway ora risponde `404` per quella combinazione method+path finché non viene riabilitata.
+Senza quel link nessuno può creare il primo account. Dopo l'uso il link non vale più. Se l'admin lo perde, un riavvio ne genera un altro finché non esiste un account.
 
-## Functional requirements
-- **FR-01** Autenticazione individuale (login/logout) su un unico environment condiviso; nessuna funzionalità di creazione/gestione di altri environment nella UI.
-- **FR-02** CRUD di Mock Route: create, read, update, disable/enable, delete.
-- **FR-03** L'identità di una route è la coppia (method, path). Non possono esistere due route **attive** con la stessa coppia nello stesso environment; possono coesistere method diversi sullo stesso path.
-- **FR-04** Supporto a path parameters (`:id`) esposti come `params` nel contesto di richiesta.
-- **FR-05** Supporto a query parameters esposti come `query` nel contesto di richiesta.
-- **FR-06** Response configurabile: status code HTTP arbitrario (non limitato a una lista fissa), header key/value multipli, body JSON opzionale (assente per risposte come `204`).
-- **FR-07** Una route puramente statica deve essere creabile senza scrivere alcun codice.
-- **FR-08** Dynamic Rules: entità con nome univoco (nell'environment) e sorgente TypeScript, riutilizzabili da più route contemporaneamente.
-- **FR-09** Placeholder `{{name}}` nel response body risolti ricorsivamente: se una stringa è **esattamente** `{{name}}`, il valore restituito dalla rule sostituisce il nodo preservandone il tipo (string/number/boolean/null/object/array); se il placeholder compare **dentro** una stringa più ampia, il risultato viene convertito a stringa e interpolato.
-- **FR-10** Il contesto passato a una Dynamic Rule contiene almeno: method, path, params, query, headers, body della richiesta, timestamp.
-- **FR-11** L'editor delle rules mostra diagnostica di compilazione TypeScript prima del salvataggio; una rule che non compila non può essere salvata come valida.
-- **FR-12** Un errore a runtime in una rule viene intercettato, produce una risposta di errore controllata verso il chiamante del Gateway, è visibile nell'interfaccia (Tester) e non ha impatto su altre route o richieste concorrenti.
-- **FR-13** L'esecuzione delle rules avviene in un runtime isolato senza accesso implicito a filesystem, env vars, database di MockMe, `process`, moduli Node, rete; con timeout di esecuzione e limite di memoria configurati.
-- **FR-14** Ogni route appartiene a zero o un Group (flat, nessuna gerarchia) e a zero o più Tags.
-- **FR-15** La dashboard supporta ricerca testuale (path/nome) e filtri combinabili per method, Group, Tag, stato enabled/disabled.
-- **FR-16** Ogni route ha un nome descrittivo opzionale, mostrato in dashboard accanto a method/path.
-- **FR-17** Una route disabled resta visibile/configurabile in dashboard ma il Mock Gateway la tratta come non esistente (`404`).
-- **FR-18** Il Mock Gateway risolve ogni richiesta reale verso l'unica route attiva compatibile per method+path, esegue le eventuali Dynamic Rules necessarie, e applica status/headers/body configurati. Nessuna autenticazione richiesta per usare il Gateway.
-- **FR-19** Se nessuna route attiva corrisponde, il Gateway risponde `404`.
-- **FR-20** Il Tester integrato consente di costruire una richiesta (path params, query params, headers, body) per una specifica route ed eseguirla realmente attraverso lo stesso motore usato dal Gateway, mostrando status, headers, body ed eventuali errori di rule.
-- **FR-21** Gli update di una risorsa (Mock Route, Dynamic Rule, ecc.) usano un controllo di concorrenza ottimistica: un update basato su una versione non più corrente viene rifiutato con un errore riconoscibile dal client.
-- **FR-22** Ogni risorsa principale mantiene createdBy/updatedBy e timestamp di creazione/modifica.
+### Creare una risposta statica
+1. L'editor sceglie metodo e path, poi status, header, body e ritardo.
+2. Salva. La route risponde subito, senza riavvii.
 
-## Constraints
-- Stack end-to-end TypeScript (frontend React, backend Hono).
-- Persistenza su PostgreSQL.
-- Il Mock Gateway è assunto operare in un deployment trusted/interno; non è richiesta protezione per esporlo pubblicamente in questa versione.
-- Scala attesa: piccolo team interno, centinaia (non milioni) di route, basso volume di richieste — non è un requisito di questa versione ottimizzare per alto throughput multi-istanza.
-- Le Dynamic Rules sono codice scritto da utenti dell'organizzazione ma devono comunque essere trattate come una trust boundary separata dal processo principale (richiesta esplicita, non negoziabile).
+Se metodo e path si sovrappongono a una route esistente, il salvataggio si ferma e indica quale. Se il body dichiarato JSON non è valido, l'errore indica la riga.
 
-## Assumptions
-- Il team è sufficientemente piccolo da non richiedere self-service signup: il provisioning account può avvenire per creazione manuale/admin (da confermare, non bloccante — vedi technical-spec).
-- Un singolo processo/istanza del backend è sufficiente per l'uso interno previsto nell'MVP.
-- Non esiste ancora alcun codice o infrastruttura pregressa da rispettare (progetto greenfield, directory di lavoro vuota, non è un repository git).
+### Rendere dinamica una route
+1. L'editor preme "Converti in TypeScript". La risposta statica diventa un handler equivalente.
+2. Modifica il codice con autocompletamento su `body`, `params`, `query`, `headers` e `state`.
+3. Prova la richiesta dal pannello accanto e vede risposta, log e modifiche allo stato.
+4. Salva.
 
-## Acceptance criteria
-- Due utenti diversi possono autenticarsi e vedere lo stesso insieme di route (FR-01).
-- Creare `GET /health` → `200` `{"status":"ok"}` senza scrivere codice, e interrogarlo con un client HTTP reale ottenendo esattamente quella risposta (FR-02, FR-06, FR-07, FR-18).
-- Creare `GET /users/:id` e chiamare `GET /users/42` rende `params.id === "42"` disponibile a una rule associata (FR-04, FR-09, FR-10).
-- Creare `POST /login` la cui risposta dipende dal body ricevuto, verificabile nel Tester con body diversi che producono risposte diverse (FR-09, FR-10, FR-20).
-- Un placeholder che restituisce un oggetto produce JSON nidificato reale, non una stringa `[object Object]` (FR-09).
-- Una rule che non compila blocca il salvataggio con errore visibile in editor (FR-11).
-- Una rule che va in errore a runtime non fa crashare il processo e produce un errore controllato visibile nel Tester (FR-12).
-- Un test di sicurezza dimostra che una rule non può leggere `process.env`, il filesystem, o effettuare chiamate di rete (FR-13).
-- Disabilitare una route la rende `404` sul Gateway pur restando visibile in dashboard (FR-17, FR-19).
-- Due update concorrenti sulla stessa route: il secondo, basato su versione stale, viene rifiutato (FR-21).
-- Filtrare la dashboard per method+group+tag+testo restituisce solo le route pertinenti (FR-15).
+```ts
+import { mock } from "./$types"
 
-## Open product decisions
-- **Meccanismo di provisioning account**: self-service, creazione admin/CLI, o SSO aziendale? Il documento tecnico propone un default (creazione manuale/CLI, nessun self-signup) esplicitamente confermabile senza bloccare l'implementazione, come indicato dalla richiesta originale ("può essere deciso durante l'implementazione").
-- **Target di deployment concreto** (VM interna via Docker Compose vs altro): il documento tecnico propone Docker Compose come default a basso rischio; da confermare se esiste già uno standard interno del team.
+export default mock<{ email: string }>(({ body, state, reply }) => {
+  const user = state.users.find((u) => u.email === body.email)
+  if (!user) return reply(401, { error: "Credenziali errate" })
+  return reply(200, { user }, { delay: 300 })
+})
+```
+
+Un errore di tipo blocca il salvataggio e resta segnato nell'editor. La versione attiva continua a rispondere e il testo non salvato sopravvive a un ricaricamento della pagina. Se una modifica a un file condiviso rompe altre route, compare l'elenco, e si possono correggere e salvare tutti i file insieme.
+
+Se qualcun altro ha salvato nel frattempo, MockMe mostra le due versioni e non sovrascrive niente da solo.
+
+### Collegare un frontend
+1. Lo sviluppatore copia il base URL del progetto, per esempio `https://mock.example.com/pizzeria`.
+2. Per non condividere i dati con i colleghi aggiunge una sessione: `https://mock.example.com/pizzeria~anna`.
+3. Lo mette nella variabile d'ambiente del frontend. Il codice non cambia.
+
+La sessione nasce alla prima richiesta, con lo stato iniziale e lo scenario predefinito. Senza `~nome` si usa la sessione comune.
+
+### Provare un caso di errore
+1. Dalla dashboard si sceglie la sessione e si attiva lo scenario "pagamento rifiutato", oppure si cambia la variante di una sola route.
+2. Il frontend riceve subito le nuove risposte. Le altre sessioni non cambiano.
+3. "Ripristina" riporta la sessione allo stato iniziale.
+
+Un test automatico fa le stesse due operazioni via HTTP, senza login, solo sulle sessioni con nome.
+
+### Capire perché una risposta è sbagliata
+1. Nella cronologia si apre la richiesta, che compare in tempo reale.
+2. Si vedono route e variante scelte, richiesta, risposta, log dell'handler, durata ed eventuale errore con riga del codice.
+3. Con un clic la richiesta si riapre nel tester.
+
+Una richiesta senza route restituisce 404 con le route più simili e da lì si crea quella mancante.
+
+### Importare un'API
+1. L'editor carica un file OpenAPI o ne indica il contenuto.
+2. MockMe mostra un'anteprima: route nuove, già presenti, non supportate e perché.
+3. L'editor conferma. Le route si creano tutte insieme o nessuna.
+
+Reimportare non tocca le varianti modificate a mano.
+
+## Requisiti funzionali
+
+### Accesso e progetti
+- **FR-01** Il primo account si crea solo con il link monouso di configurazione.
+- **FR-02** La registrazione libera è disattivata. Si entra con un link d'invito, che si copia e si manda come si preferisce: il server di posta non è necessario.
+- **FR-03** Si accede con email e password o, se configurato, con un provider OpenID Connect. Un admin può generare un link per reimpostare la password.
+- **FR-04** Ogni progetto ha membri con ruolo owner, editor o viewer. I permessi sono applicati dal server, non solo nascosti nell'interfaccia. Chi non è membro non scopre che il progetto esiste.
+- **FR-05** Ogni progetto ha un identificativo unico usato nel base URL. Cambiarlo avvisa che i frontend collegati smetteranno di funzionare.
+
+### Route e risposte
+- **FR-06** Una route ha metodo, path con parametri, nome, gruppo, tag e stato acceso/spento. Metodi: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS.
+- **FR-07** Una variante statica definisce status, header, body JSON o testo e ritardo senza scrivere codice.
+- **FR-08** Un segmento fisso vince su un parametro. Due route attive che si sovrappongono allo stesso livello sono rifiutate.
+- **FR-09** Una modifica salvata vale dalla richiesta successiva.
+- **FR-10** I browser possono chiamare i mock da qualunque origine, credenziali comprese. La preflight ha risposta automatica, salvo che esista una route OPTIONS esplicita.
+- **FR-11** GET risponde anche a HEAD, senza body, salvo che esista una route HEAD esplicita.
+- **FR-12** Route assente, handler fallito, tempo scaduto e limite superato danno errori JSON riconoscibili come errori di MockMe e distinti da quelli simulati.
+- **FR-13** Le route si cercano e filtrano per testo, metodo, gruppo, tag e stato.
+
+### TypeScript
+- **FR-14** Un handler decide status, header, body e ritardo dell'intera risposta.
+- **FR-15** `params` è tipizzato dal path e `state` dallo stato iniziale. `body` prende il tipo dichiarato nell'handler o quello importato da OpenAPI, e senza dichiarazione è `unknown`.
+- **FR-16** L'editor completa e segnala errori. Il server ripete il controllo e rifiuta il codice con errori di tipo.
+- **FR-17** Gli handler possono importare file TypeScript condivisi dello stesso progetto.
+- **FR-18** Più file si salvano insieme: o tutti o nessuno.
+- **FR-19** Gli handler non hanno rete, file, processi o variabili d'ambiente. Tempo e memoria sono limitati.
+- **FR-20** Un handler che si blocca o esaurisce la memoria fa fallire la propria richiesta, non il server.
+- **FR-21** Sono disponibili funzioni per identificativi, numeri casuali e dati finti, con seme fisso opzionale per avere risultati ripetibili.
+
+### Stato, sessioni e scenari
+- **FR-22** Lo stato iniziale è un file TypeScript del progetto. Lo stato corrente sopravvive ai riavvii.
+- **FR-23** Se un handler fallisce, le sue modifiche allo stato si perdono per intero. Due richieste insieme nella stessa sessione non si sovrascrivono.
+- **FR-24** Una sessione si sceglie nel base URL (`progetto~sessione`) o con l'header `x-mockme-session`. Se ci sono entrambi vince il base URL.
+- **FR-25** Una sessione si ripristina dalla dashboard. Se ha un nome, anche via HTTP.
+- **FR-26** Le sessioni con nome inutilizzate da 7 giorni si eliminano.
+- **FR-27** Una route può avere più varianti e uno scenario sceglie quale usare per ciascuna. Le route non citate usano la predefinita.
+- **FR-28** Ogni sessione ha il proprio scenario attivo e può cambiare la variante di una singola route.
+
+### Uso quotidiano
+- **FR-29** Il tester esegue una richiesta con lo stesso percorso usato dai mock veri e, di norma, non salva le modifiche allo stato.
+- **FR-30** La cronologia mostra in tempo reale le ultime 500 richieste del progetto, per al massimo 24 ore, con filtri per sessione, route ed esito.
+- **FR-31** Nella cronologia i valori di `Authorization`, `Cookie`, `Set-Cookie` e degli header scelti dal progetto sono nascosti prima del salvataggio.
+- **FR-32** Si importano documenti OpenAPI 3.0 e 3.1, JSON o YAML, con anteprima. Le risposte nascono dagli esempi o, se mancano, dagli schemi.
+- **FR-33** Un progetto si esporta e si importa come archivio di file leggibili.
+
+### Dopo la 1.0
+- **FR-34** Una richiesta senza route può essere inoltrata a un'API vera, solo verso host autorizzati dall'admin.
+- **FR-35** Le risposte inoltrate si possono registrare e trasformare in varianti statiche, dopo revisione.
+- **FR-36** Si possono simulare ritardi variabili ed errori casuali per sessione.
+- **FR-37** Il richiedente può ricevere una seconda chiamata dopo la risposta (webhook), solo verso host autorizzati.
+- **FR-38** Ogni salvataggio crea una versione. Si confrontano e si ripristinano.
+- **FR-39** Le azioni di gestione finiscono in un registro consultabile dall'admin.
+- **FR-40** Una CLI scarica e carica un progetto come cartella di file TypeScript, con controllo dei tipi in locale.
+- **FR-41** Token personali revocabili e limitati per progetto permettono di usare la CLI nella CI.
+- **FR-42** Un progetto può avere un sottodominio invece di un prefisso nel path.
+
+## Vincoli
+- Installabile con un solo container e un solo volume, senza servizi esterni obbligatori.
+- Nessuna telemetria e nessuna chiamata verso l'esterno non configurata.
+- Dashboard e mock devono stare su **hostname diversi** in produzione: i cookie non distinguono le porte.
+- Dashboard usabile da tastiera, con contrasto WCAG AA e informazioni mai affidate solo al colore.
+- L'interfaccia ricorda ovunque serva che i mock sono pubblici per chi raggiunge il server: solo dati finti.
+
+## Assunzioni
+- **A-01** Gli editor sono persone del team, non sconosciuti. La sandbox contiene errori e abusi, ma MockMe non nasce come servizio pubblico aperto a chiunque.
+- **A-02** Un'istanza serve decine di persone e fino a circa 300 route per progetto. Si verifica con la prova di carico del milestone 5.
+- **A-03** Interfaccia in inglese e italiano fin dalla 1.0, documentazione pubblica in inglese. Da correggere prima del milestone 2 se non va bene.
+
+## Criteri di accettazione
+| ID | Risultato osservabile | Requisiti |
+| --- | --- | --- |
+| AC-01 | Da un server con Docker si arriva a una route che risponde seguendo solo il README, senza altri servizi | FR-01, 05, 07 |
+| AC-02 | Un viewer che chiama direttamente l'API di modifica riceve 403. Un estraneo al progetto riceve 404 | FR-02–04 |
+| AC-03 | Una pagina su un'altra origine esegue un POST JSON con credenziali verso un mock, preflight compresa | FR-10 |
+| AC-04 | Lo stesso handler di login risponde 200 o 401 in base al body | FR-14, 15 |
+| AC-05 | `body.emial` è segnato nell'editor e, inviato direttamente all'API, è rifiutato con file e riga | FR-15, 16 |
+| AC-06 | Una modifica allo stato che rompe tre route le elenca; correggendole insieme il salvataggio riesce | FR-17, 18 |
+| AC-07 | Un ciclo infinito e un esaurimento di memoria danno errore nella loro richiesta e la successiva riceve risposta | FR-19, 20 |
+| AC-08 | 50 incrementi contemporanei nella stessa sessione portano il contatore esattamente a 50 | FR-23 |
+| AC-09 | Due sessioni creano dati e attivano scenari diversi senza influenzarsi. Dopo un riavvio sono ancora come prima | FR-22, 24, 27, 28 |
+| AC-10 | Un test Playwright ripristina la propria sessione e sceglie uno scenario senza login. Sulla sessione comune la stessa chiamata è rifiutata | FR-25 |
+| AC-11 | Una richiesta fallita mostra in cronologia la riga del codice originale, e un token inviato non compare nel database | FR-30, 31 |
+| AC-12 | Un OpenAPI di esempio diventa un progetto funzionante. Reimportarlo conserva una variante modificata a mano | FR-32 |
+| AC-13 | Esportare un progetto e importarlo altrove produce le stesse risposte | FR-33 |
+| AC-14 | Due editor salvano lo stesso file: il secondo vede il conflitto e nessuna modifica si perde | FR-18 |
+
+I requisiti dopo la 1.0 hanno i criteri nel rispettivo milestone.
+
+## Decisioni di prodotto aperte
+**Quale licenza?** Da scegliere prima della 1.0. MIT o Apache-2.0 favoriscono l'adozione. AGPL-3.0 chiede a chi offre in rete una versione modificata di condividerne il codice.
+
+Già deciso: il codice della prima versione è di Bianca e si può riusare (23 dicembre 2026).
