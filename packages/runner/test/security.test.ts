@@ -160,6 +160,16 @@ describe("handler ostili", () => {
     await expectHealthy(pool);
   });
 
+  it("un errore dell'handler non si fa passare per memoria finita", async () => {
+    const code = "export default () => { throw new Error('memory limit') }";
+    const result = await pool.runHandler(code, request, "{}");
+    expect(result).toMatchObject({ ok: false, error: { code: "HANDLER_ERROR" } });
+  });
+
+  it("WebAssembly non c'è: la sua memoria sfuggirebbe al limite", async () => {
+    expect(await evaluate(pool, "typeof WebAssembly")).toBe("undefined");
+  });
+
   it("JSON alterato può falsare solo la propria risposta, entro i controlli", async () => {
     const forge = (output: string) =>
       pool.runHandler(

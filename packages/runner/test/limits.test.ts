@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { RunnerPool } from "@mockme/runner";
 import { afterAll, describe, expect, it } from "vitest";
+import { forkRunner } from "../dist/process.js";
 import { expectHealthy, relaxed, request } from "./helpers.ts";
 
 // Gli stessi limiti della produzione per la CPU e la memoria. Il tempo totale è
@@ -45,6 +47,40 @@ describe("AC-07: un handler fuori limite fallisce e la richiesta successiva funz
       expect(result).toMatchObject({ ok: false, error: { code: "HANDLER_MEMORY" } });
       await expectHealthy(roomy);
     } finally {
+      await roomy.close();
+    }
+  });
+
+  // V8 da solo si accorge tardi di allocazioni così grandi: arrivava a 786 MB.
+  it.runIf(process.platform === "linux")("memoria: il processo intero resta limitato", async () => {
+    const pids: number[] = [];
+    const roomy = new RunnerPool({
+      ...relaxed,
+      size: 1,
+      fork: () => {
+        const child = forkRunner();
+        if (child.pid !== undefined) pids.push(child.pid);
+        return child;
+      },
+    });
+    let peakMb = 0;
+    const timer = setInterval(() => {
+      try {
+        const status = readFileSync(`/proc/${pids[0]}/status`, "utf8");
+        peakMb = Math.max(peakMb, Number(/VmHWM:\s+(\d+)/.exec(status)?.[1] ?? 0) / 1024);
+      } catch {
+        // Il processo è già finito.
+      }
+    }, 5);
+    try {
+      const body = "const a = []; while (true) a.push(new Array(3e7).fill(1.1))";
+      const result = await roomy.runHandler(handler(body), request, "{}");
+      expect(result).toMatchObject({ ok: false, error: { code: "HANDLER_MEMORY" } });
+      expect(peakMb).toBeGreaterThan(0);
+      expect(peakMb).toBeLessThan(500);
+      await expectHealthy(roomy);
+    } finally {
+      clearInterval(timer);
       await roomy.close();
     }
   });

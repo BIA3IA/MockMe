@@ -100,6 +100,16 @@ describe("risposta", () => {
       "return ctx.reply(200, 1, { headers: { 'Content-Length': '1' } })",
       /cannot be set/,
     ],
+    [
+      "header riservato a MockMe",
+      "return ctx.reply(200, 1, { headers: { 'X-MockMe-Error': 'BUSY' } })",
+      /header/,
+    ],
+    [
+      "header troppo grandi",
+      "return ctx.reply(200, 1, { headers: { a: 'x'.repeat(9000), b: 'x'.repeat(9000) } })",
+      /larger than 16384 bytes/,
+    ],
     ["body troppo grande", "return ctx.reply(200, 'x'.repeat(5 * 1024 * 1024))", /larger than/],
   ])("rifiuta con INVALID_REPLY: %s", async (_name, body, message) => {
     const { error } = await fails(body);
@@ -150,11 +160,29 @@ describe("stato", () => {
     const result = await pool.evaluateState("export default { users: [{ id: 1 }] }");
     expect(result).toMatchObject({ ok: true, state: '{"users":[{"id":1}]}' });
     expect(await pool.evaluateState("export default 3")).toMatchObject({ ok: false });
-    expect(await pool.evaluateState("throw new Error('boom')")).toMatchObject({ ok: false });
+  });
+
+  it.each(["null", "[]", "[1]"])("rifiuta %s come stato iniziale", async (state) => {
+    expect(await pool.evaluateState(`export default ${state}`)).toMatchObject({ ok: false });
   });
 });
 
 describe("errori e log", () => {
+  it.each([
+    ["prima di export", "throw new Error('boom'); export default VALUE"],
+    ["dopo export", "export default VALUE; throw new Error('boom')"],
+    ["dopo un await", "export default VALUE; await null; throw new Error('boom')"],
+  ])("riporta un errore al livello del modulo: %s", async (_name, code) => {
+    const expected = {
+      ok: false,
+      error: { code: "HANDLER_ERROR", message: expect.stringContaining("boom") },
+    };
+    const state = await pool.evaluateState(code.replace("VALUE", "{}"));
+    expect(state).toMatchObject(expected);
+    const module = code.replace("VALUE", "(ctx) => ctx.reply(200)");
+    expect(await pool.runHandler(module, request, "{}")).toMatchObject(expected);
+  });
+
   it("riporta messaggio e posizione nel bundle", async () => {
     const code = "export default () => {\n  throw new Error('boom');\n}";
     const result = await pool.runHandler(code, request, "{}");

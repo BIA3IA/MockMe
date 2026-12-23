@@ -13,6 +13,9 @@ export function bootstrap() {
   const { stringify, parse } = JSON;
   const logs: string[] = [];
 
+  // La sua memoria non conta nel limite dell'isolate.
+  Reflect.deleteProperty(globalThis, "WebAssembly");
+
   const format = (value: unknown): string => {
     if (typeof value === "string") return value;
     if (value instanceof Error) return String(value.stack ?? value);

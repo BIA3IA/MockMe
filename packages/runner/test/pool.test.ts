@@ -1,4 +1,5 @@
-import { type ChildProcess, fork } from "node:child_process";
+import { type ChildProcess, fork, spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { forkRunner } from "../dist/process.js";
 import { createPool, expectHealthy, request } from "./helpers.ts";
@@ -62,6 +63,38 @@ describe("RunnerPool", () => {
     });
     await expectHealthy(pool);
     expect(starts).toBe(3);
+  });
+
+  it("non riavvia a raffica un processo che muore appena pronto", async () => {
+    let starts = 0;
+    const script = `process.send({ v: 1, type: "ready" }); process.exit()`;
+    createPool({
+      fork: () => {
+        starts++;
+        return spawn(process.execPath, ["-e", script], {
+          stdio: ["ignore", "ignore", "ignore", "ipc"],
+        });
+      },
+    });
+    await expect.poll(() => starts, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+    // Con le attese che raddoppiano, in 1 s non può arrivare neppure a 8.
+    await sleep(1000);
+    expect(starts).toBeLessThan(8);
+  });
+
+  it("sostituisce un processo che non finisce di avviarsi", async () => {
+    let starts = 0;
+    const pool = createPool({
+      startMs: 3000,
+      fork: () =>
+        ++starts === 1
+          ? spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+              stdio: ["ignore", "ignore", "ignore", "ipc"],
+            })
+          : forkRunner(),
+    });
+    await expectHealthy(pool);
+    expect(starts).toBe(2);
   });
 
   it("risponde BUSY quando la coda è piena o l'attesa è troppo lunga", async () => {

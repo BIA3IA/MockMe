@@ -5,6 +5,8 @@ import type { RunnerResult } from "./protocol.ts";
 export const MAX_REPLY_BYTES = 5 * 1024 * 1024;
 export const MAX_STATE_BYTES = 1024 * 1024;
 export const MAX_DELAY_MS = 30_000;
+/** Tutti insieme. Molti client e proxy rifiutano di più. */
+export const MAX_HEADER_BYTES = 16 * 1024;
 const MAX_LOGS = 100;
 const MAX_LOG_LENGTH = 2000;
 
@@ -104,7 +106,9 @@ function readOutput(result: RunnerResult): Output {
     });
   }
   try {
-    if (typeof JSON.parse(state) !== "object") return invalidOutput();
+    if (!isObject(JSON.parse(state))) {
+      return failure("HANDLER_ERROR", "The state must be an object", { logs });
+    }
   } catch {
     return invalidOutput();
   }
@@ -142,7 +146,10 @@ function readReply(value: unknown): HandlerReply {
 
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/;
 const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
-/** Decidono dove finisce la risposta: li scrive solo il server HTTP. */
+/**
+ * Li scrive solo il server: decidono dove finisce la risposta, oppure dicono che
+ * un errore viene da MockMe e non dal mock.
+ */
 const RESERVED_HEADERS = new Set([
   "connection",
   "content-length",
@@ -150,11 +157,12 @@ const RESERVED_HEADERS = new Set([
   "trailer",
   "transfer-encoding",
   "upgrade",
+  "x-mockme-error",
 ]);
 
 function readHeaders(value: unknown): [string, string][] {
   if (!isObject(value)) throw new TypeError("The reply headers must be an object");
-  return Object.entries(value).flatMap(([rawName, rawValue]) => {
+  const headers = Object.entries(value).flatMap(([rawName, rawValue]) => {
     const name = rawName.toLowerCase();
     if (!HEADER_NAME.test(name)) throw new TypeError(`Invalid header name: ${rawName}`);
     if (RESERVED_HEADERS.has(name)) throw new TypeError(`The ${name} header cannot be set`);
@@ -166,6 +174,11 @@ function readHeaders(value: unknown): [string, string][] {
       return [name, item];
     });
   });
+  const size = headers.reduce((total, [name, item]) => total + name.length + item.length, 0);
+  if (size > MAX_HEADER_BYTES) {
+    throw new TypeError(`The reply headers are larger than ${MAX_HEADER_BYTES} bytes`);
+  }
+  return headers;
 }
 
 function readLogs(value: unknown): string[] {

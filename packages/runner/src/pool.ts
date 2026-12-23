@@ -36,6 +36,8 @@ export interface RunnerPoolOptions {
   queueMs?: number;
   /** Oltre questo tempo il processo non risponde più e viene ucciso. */
   watchdogMs?: number;
+  /** Oltre questo tempo un processo che non si è ancora avviato viene ucciso. */
+  startMs?: number;
   limits?: Partial<Limits>;
   /** Sostituibile nei test. */
   fork?: () => ChildProcess;
@@ -50,6 +52,8 @@ interface Task {
 interface Runner {
   child: ChildProcess;
   ready: boolean;
+  /** Ha ricevuto almeno un lavoro. */
+  used: boolean;
   current?: { id: number; task: Task; watchdog: NodeJS.Timeout };
 }
 
@@ -64,10 +68,11 @@ export class RunnerPool implements HandlerRuntime {
   readonly #maxQueue: number;
   readonly #queueMs: number;
   readonly #watchdogMs: number;
+  readonly #startMs: number;
   readonly #fork: () => ChildProcess;
   #nextId = 1;
-  /** Avvii falliti di seguito, per non riprovare a raffica. */
-  #failedStarts = 0;
+  /** Processi morti di seguito senza aver lavorato, per non riprovare a raffica. */
+  #uselessStarts = 0;
   #closed = false;
 
   constructor(options: RunnerPoolOptions = {}) {
@@ -75,6 +80,7 @@ export class RunnerPool implements HandlerRuntime {
     this.#maxQueue = options.maxQueue ?? 50;
     this.#queueMs = options.queueMs ?? 1000;
     this.#watchdogMs = options.watchdogMs ?? 2000;
+    this.#startMs = options.startMs ?? 10_000;
     this.#fork = options.fork ?? forkRunner;
     for (let i = 0; i < (options.size ?? 2); i++) this.#start();
   }
@@ -133,6 +139,7 @@ export class RunnerPool implements HandlerRuntime {
       this.#finish(runner, { type: "timeout" });
       runner.child.kill("SIGKILL");
     }, this.#watchdogMs);
+    runner.used = true;
     runner.current = { id, task, watchdog };
     const message: RunMessage = {
       v: PROTOCOL_VERSION,
@@ -165,31 +172,38 @@ export class RunnerPool implements HandlerRuntime {
   }
 
   #start() {
-    const runner: Runner = { child: this.#fork(), ready: false };
+    const runner: Runner = { child: this.#fork(), ready: false, used: false };
     let started = false;
     let gone = false;
+    const startTimer = setTimeout(() => runner.child.kill("SIGKILL"), this.#startMs);
     this.#runners.add(runner);
 
     runner.child.on("message", (message: RunnerMessage) => {
       if (message?.v !== PROTOCOL_VERSION) return;
       if (message.type === "ready" && !started) {
         started = true;
-        this.#failedStarts = 0;
+        clearTimeout(startTimer);
         this.#free(runner);
       } else if (message.type === "result" && message.id === runner.current?.id) {
+        this.#uselessStarts = 0;
         this.#finish(runner, message.result);
-        this.#free(runner);
+        // Senza memoria l'isolate potrebbe allocare ancora: via tutto il processo.
+        if (message.result.type === "memory") runner.child.kill("SIGKILL");
+        else this.#free(runner);
       }
     });
 
     const onGone = () => {
       if (gone) return;
       gone = true;
+      clearTimeout(startTimer);
       this.#runners.delete(runner);
       this.#finish(runner, { type: "error", message: "The runner process stopped" });
       if (this.#closed) return;
-      if (started) return this.#start();
-      const delay = Math.min(FIRST_RETRY_MS * 2 ** this.#failedStarts++, MAX_RETRY_MS);
+      // Chi ha ricevuto un lavoro riparte subito: ogni volta serve una richiesta
+      // nuova, quindi non può ripetersi da solo.
+      if (runner.used) return this.#start();
+      const delay = Math.min(FIRST_RETRY_MS * 2 ** this.#uselessStarts++, MAX_RETRY_MS);
       const timer = setTimeout(() => {
         this.#retryTimers.delete(timer);
         this.#start();

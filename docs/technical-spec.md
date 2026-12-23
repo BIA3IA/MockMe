@@ -201,9 +201,11 @@ Il Gateway riflette `Origin`, consente credenziali e gli header richiesti, espon
 | Limite | Valore iniziale |
 | --- | --- |
 | CPU di un handler / tempo totale | 200 ms / 500 ms |
-| Memoria di un isolate | 32 MB |
+| Memoria di un isolate | 32 MB; il processo viene chiuso se cresce di oltre 96 MB durante un job |
+| Avvio di un runner | 10 s |
 | Attesa del processo principale prima di uccidere il runner | 2 s |
 | Body in ingresso / in uscita | 1 MB / 5 MB |
+| Header di una risposta, tutti insieme | 16 KB |
 | Stato di una sessione | 1 MB |
 | Sessioni con nome per progetto | 200 |
 | Handler in coda per sessione | 50 |
@@ -221,7 +223,8 @@ Il Gateway riflette `Origin`, consente credenziali e gli header richiesti, espon
 ### Sandbox
 - Un isolate nuovo per ogni richiesta. Nessun oggetto di `isolated-vm` passa al codice dell'utente; entrano ed escono solo dati copiati.
 - Il runner parte con ambiente vuoto e con i permessi di Node ridotti (`--permission`): legge solo la propria cartella e i moduli di `isolated-vm`, niente rete, scrittura o processi figli.
-- Se il runner non risponde, il processo principale lo uccide e ne avvia un altro.
+- `WebAssembly` non è disponibile: la sua memoria sfugge al limite dell'isolate.
+- Se il runner non risponde, non si avvia in tempo o finisce la memoria, il processo principale lo uccide e ne avvia un altro.
 
 `isolated-vm` è in manutenzione e il suo README raccomanda di usarlo in un processo separato. `--permission` però non ferma chi sfruttasse una falla nativa di V8: quel codice girerebbe con lo stesso utente del server e potrebbe leggere il volume. Per questo vale l'assunzione A-01, e il protocollo IPC non presuppone la stessa macchina: chi vuole più isolamento potrà mettere il runner in un container senza volume. L'interfaccia `HandlerRuntime` permette anche di cambiare motore.
 
