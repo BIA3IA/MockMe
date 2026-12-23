@@ -3,6 +3,9 @@ import { GatewayError } from "./errors.ts";
 export const MAX_SESSIONS = 200;
 export const MAX_WAITING = 50;
 
+/** La sessione di chi non ne indica una: `/{slug}` e `/{slug}~default` coincidono. */
+export const COMMON_SESSION = "default";
+
 interface Session {
   state: string;
   /** Si risolve quando l'ultimo handler in coda ha finito. */
@@ -49,7 +52,8 @@ export class Sessions {
     const existing = this.#sessions.get(name);
     if (existing) return existing;
     // La sessione comune non conta: deve funzionare sempre.
-    if (name !== "" && this.#sessions.size - Number(this.#sessions.has("")) >= MAX_SESSIONS) {
+    const named = this.#sessions.size - Number(this.#sessions.has(COMMON_SESSION));
+    if (name !== COMMON_SESSION && named >= MAX_SESSIONS) {
       throw new GatewayError("SESSION_LIMIT", `A project can have ${MAX_SESSIONS} sessions`);
     }
     const session: Session = { state: this.#initialState, tail: Promise.resolve(), waiting: 0 };

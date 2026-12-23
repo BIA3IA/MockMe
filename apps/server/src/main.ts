@@ -11,8 +11,14 @@ if (folder === undefined) {
   process.exit(1);
 }
 
+const runners = Number(process.env.RUNNER_COUNT || 2);
+if (!Number.isInteger(runners) || runners < 1) {
+  console.error("RUNNER_COUNT must be an integer greater than 0");
+  process.exit(1);
+}
+
 const compiler = new Compiler();
-const runtime = new RunnerPool({ size: Number(process.env.RUNNER_COUNT) || 2 });
+const runtime = new RunnerPool({ size: runners });
 const project = await loadProject(folder, compiler, async (code) => {
   const result = await runtime.evaluateState(code);
   if (!result.ok) throw new Error(`state.ts: ${result.error.message}`);

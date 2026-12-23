@@ -3,6 +3,7 @@ import type { HandlerErrorCode } from "@mockme/runner";
 const STATUS = {
   PROJECT_NOT_FOUND: 404,
   ROUTE_NOT_FOUND: 404,
+  INVALID_SESSION: 400,
   INVALID_BODY: 400,
   BODY_TOO_LARGE: 413,
   HANDLER_ERROR: 500,

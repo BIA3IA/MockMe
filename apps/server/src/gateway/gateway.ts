@@ -5,7 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import { type Bundle, findErrorLocation } from "../compiler/index.ts";
 import { GatewayError } from "./errors.ts";
-import { Sessions } from "./sessions.ts";
+import { COMMON_SESSION, Sessions } from "./sessions.ts";
 
 export const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -24,7 +24,8 @@ export interface GatewayProject {
 }
 
 /** `/{slug}` o `/{slug}~{sessione}`, poi il path della route. */
-const MOCK_URL = /^\/([^/~]+)(?:~([\w-]{1,64}))?(\/.*)?$/;
+const MOCK_URL = /^\/([^/~]+)(?:~([^/]*))?(\/.*)?$/;
+const SESSION = /^[\w-]{1,64}$/;
 
 /**
  * Risponde alle richieste dei mock. È la versione minima del milestone 1: CORS,
@@ -39,9 +40,10 @@ export function createGateway(projects: readonly GatewayProject[], runtime: Hand
   );
   const app = new Hono();
 
-  app.onError((error) => {
+  app.onError((error, c) => {
     if (error instanceof GatewayError) return error.toResponse();
-    console.error(error);
+    // Un client che se ne va a metà di un body non è un errore del server.
+    if (!c.req.raw.signal.aborted) console.error(error);
     return new GatewayError("INTERNAL", "Unexpected error").toResponse();
   });
 
@@ -54,9 +56,15 @@ export function createGateway(projects: readonly GatewayProject[], runtime: Hand
 
   app.all("*", limit, async (c) => {
     const url = new URL(c.req.url);
-    const [, slug = "", session = "", path = "/"] = MOCK_URL.exec(url.pathname) ?? [];
+    const [, slug = "", session = COMMON_SESSION, path = "/"] = MOCK_URL.exec(url.pathname) ?? [];
     const project = bySlug.get(slug);
     if (!project) throw new GatewayError("PROJECT_NOT_FOUND", `No project named "${slug}"`);
+    if (!SESSION.test(session)) {
+      throw new GatewayError(
+        "INVALID_SESSION",
+        "A session name has 1 to 64 letters, digits, hyphens or underscores",
+      );
+    }
     const match = findRoute(project.routes, c.req.method, path);
     if (!match) throw new GatewayError("ROUTE_NOT_FOUND", `No route for ${c.req.method} ${path}`);
 
@@ -69,7 +77,7 @@ export function createGateway(projects: readonly GatewayProject[], runtime: Hand
       query: readQuery(url.searchParams),
       headers: c.req.header(),
       cookies: getCookie(c),
-      session: session || "default",
+      session,
       ...(body === undefined ? {} : { body }),
     };
     const { reply } = await project.sessions.use(session, async (state) => {

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { type HandlerRuntime, RunnerPool } from "@mockme/runner";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Compiler } from "../dist/compiler/index.js";
 import { createGateway, type GatewayRoute, MAX_BODY_BYTES } from "../dist/gateway/gateway.js";
 import { loadProject } from "../dist/gateway/load-project.js";
@@ -117,6 +117,34 @@ describe("richiesta", () => {
     expect(await code("/demo/users/1")).toMatchObject(noRoute);
   });
 
+  it("rifiuta un nome di sessione non valido e lo dice", async () => {
+    for (const name of ["", "a.b", "a%20b", "a~b", "x".repeat(65)]) {
+      const response = await gateway.request(`/demo~${name}/echo`, { method: "POST" });
+      expect(await errorOf(response)).toMatchObject({ status: 400, code: "INVALID_SESSION" });
+    }
+  });
+
+  it("registra gli errori imprevisti, ma non un client che se ne va", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const send = (signal: AbortSignal) => {
+        const body = new ReadableStream({ pull: (stream) => stream.error(new Error("aborted")) });
+        return gateway.request("/demo/echo", {
+          method: "POST",
+          body,
+          duplex: "half",
+          signal,
+        } as RequestInit);
+      };
+      await send(AbortSignal.abort());
+      expect(log).not.toHaveBeenCalled();
+      await send(new AbortController().signal);
+      expect(log).toHaveBeenCalledOnce();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("rifiuta JSON non valido e body oltre 1 MB", async () => {
     const send = async (init: RequestInit) => errorOf(await gateway.request("/demo/echo", init));
     expect(await send(post("{"))).toMatchObject({ status: 400, code: "INVALID_BODY" });
@@ -205,6 +233,12 @@ describe("sessioni", () => {
     expect(await countIn(gateway, "/demo~a")).toBe(2);
     expect(await countIn(gateway, "/demo~b")).toBe(1);
     expect(await countIn(gateway, "/demo")).toBe(1);
+  });
+
+  it("~default è la sessione comune", async () => {
+    const gateway = gatewayWith([count]);
+    await countIn(gateway, "/demo");
+    expect(await countIn(gateway, "/demo~default")).toBe(2);
   });
 
   it("un handler fallito non salva lo stato e non blocca la sessione", async () => {

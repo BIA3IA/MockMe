@@ -67,7 +67,7 @@ Le cartelle `packages/{api,web,shared}` restano finché il milestone 2 non le so
 ## Flussi
 
 ### Richiesta a un mock
-1. Dal primo segmento del path si ricavano progetto e sessione: `/{slug}` o `/{slug}~{sessione}`. Il resto è il path della route.
+1. Dal primo segmento del path si ricavano progetto e sessione: `/{slug}` o `/{slug}~{sessione}`. Senza nome vale la sessione comune, che si chiama `default`. Il resto è il path della route.
 2. Se il resto inizia con `/__mockme/` si va alle [operazioni di sessione](#operazioni-di-sessione-sul-gateway).
 3. Si risolve la route sulla tabella in memoria della revisione corrente. OPTIONS senza route esplicita con gli header di preflight riceve 204; HEAD senza route esplicita usa GET.
 4. Si sceglie la variante: scelta della sessione, poi scenario attivo, poi predefinita.
@@ -181,6 +181,7 @@ Stesso formato più l'header `x-mockme-error: <codice>`, così un 500 simulato n
 | Codice | Status |
 | --- | --- |
 | `PROJECT_NOT_FOUND`, `ROUTE_NOT_FOUND` (con suggerimenti) | 404 |
+| `INVALID_SESSION` | 400 |
 | `INVALID_BODY` | 400 |
 | `BODY_TOO_LARGE` | 413 |
 | `HANDLER_ERROR`, `INVALID_REPLY`, `STATE_TOO_LARGE` | 500 |
