@@ -1,0 +1,26 @@
+{
+  "name": "@mockme/runner",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Esegue gli handler in una sandbox, in processi separati dal server",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b && tsc -p test",
+    "test": "tsc -b && vitest run"
+  },
+  "dependencies": {
+    "isolated-vm": "7.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.0",
+    "typescript": "7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
