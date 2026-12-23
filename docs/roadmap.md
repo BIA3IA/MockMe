@@ -1,243 +1,233 @@
-# MockMe — Implementation Roadmap
+# MockMe 2 — Roadmap
 
-## Readiness
-Il piano è implementation-ready. Nessun blocco richiede input dell'utente prima di iniziare M1; due decisioni ("Open product decisions" nel product-spec) hanno un default raccomandato e confermabile in corso d'opera senza impatto sull'ordine dei milestone.
+## Stato
+Pronta per il milestone 1. Nessun lavoro della versione 2 è iniziato.
 
-## Dependency overview
+Prima della release 1.0 va scelta la licenza, vedi [product-spec](product-spec.md#decisioni-di-prodotto-aperte).
+
+La roadmap della prima versione, completata, si legge con `git show 790f76b:docs/roadmap.md`. Il diario resta in [progress](progress.md).
+
+## Dipendenze
 ```
-M1 (scaffold)
- └─ M2 (auth + data model)
-     ├─ M3 (static CRUD + gateway)      ──┐
-     │    ├─ M4 (group/tag/search/UX)     │
-     │    └─ M5 (optimistic concurrency)  │
-     └─ M6 (sandbox + rule execution) ────┼─ indipendente da M3/M4/M5, può procedere in parallelo dopo M2
-                                           │
-M3 + M6 ─────────────────────────────► M7 (placeholder resolution nel Gateway)
-M4 + M6 ─────────────────────────────► M8 (Route Editor UX completo + Monaco)
-M7 + M8 ─────────────────────────────► M9 (Tester integrato)
+1 Prova tecnica → 2 Prima versione usabile → 3 TypeScript e stato → 4 Uso quotidiano → 5 OpenAPI e 1.0
+                                                                                          ├→ 6 API vera e rete
+                                                                                          └→ 7 Team, CLI e Git
 ```
-M6 (motore di esecuzione delle rules) è il milestone a rischio più alto e non dipende dal lavoro sulle route statiche: può essere sviluppato in parallelo a M3/M4/M5 se più persone lavorano contemporaneamente.
+I milestone 6 e 7 sono indipendenti tra loro. Ogni milestone si chiude con qualcosa che si può usare o provare, e ognuno va diviso in più PR.
 
-## Milestone 1 — Scaffold monorepo e tooling
-### Objective
-Avere una base eseguibile: workspace pnpm con `web`/`api`/`shared`, Postgres via Docker Compose, Drizzle collegato, Hono con due porte (Management API e Gateway) che rispondono entrambe a un health check.
+## Milestone 1 — Un handler tipizzato risponde da una sandbox separata
 
-### Tasks
-1. Inizializzare pnpm workspace con i tre package (`web`, `api`, `shared`) e config TypeScript condivisa (`strict: true` ovunque — richiesto anche perché l'RPC di Hono lo richiede per l'inferenza corretta).
-2. Configurare `api`: Hono + `@hono/node-server`, due app/porte distinte (management su una porta, gateway su un'altra), entrambe con `GET /health`.
-3. Configurare `web`: Vite + React + TypeScript, shell minimale.
-4. Configurare `docker-compose.yml` con servizio Postgres.
-5. Configurare Drizzle (`drizzle.config.ts`, connessione, script di migrazione) senza ancora definire lo schema applicativo (verrà in M2).
-6. Configurare lint/format (eslint/prettier o equivalente) e Vitest in tutti i package.
+### Obiettivo
+Togliere i rischi tecnici prima di costruire interfaccia e database.
 
-### Likely affected areas
-Struttura di repository interamente nuova: `package.json` di root, `pnpm-workspace.yaml`, `apps/api` o `packages/api`, `packages/web`, `packages/shared`, `docker-compose.yml`.
+### Attività
+1. Creare `packages/sdk`, `packages/runner` e `apps/server` con Biome, Vitest e TypeScript 7.1, accanto ai pacchetti attuali.
+2. Definire `MockContext`, `reply`, `defineState` e il messaggio IPC versionato.
+3. Realizzare il runner con isolate nuovo, limiti, ambiente vuoto e `--permission`, e il pool che lo sorveglia.
+4. Realizzare il compilatore: albero virtuale, `$types`, controllo, bundle, source map.
+5. Collegare un Gateway minimo a un progetto letto da una cartella di esempio.
+6. Costruire l'immagine Docker e provare lì i moduli nativi, amd64 e arm64.
+7. Chiudere tutti i punti in [Da verificare](technical-spec.md#da-verificare-nel-milestone-1), aggiornando la specifica con l'esito.
+8. Aggiungere la CI: lint, tipi, test, build dell'immagine.
 
-### Verification
-`pnpm install` termina senza errori; `pnpm dev` avvia sia il server API (entrambe le porte) sia il dev server di `web`; `curl` su entrambe le porte `/health` risponde `200`; `pnpm test` esegue (anche senza test reali ancora, solo il runner configurato).
+### Aree
+`packages/sdk`, `packages/runner`, `apps/server/src/{compiler,gateway}`, `Dockerfile`, `.github/workflows`.
 
-### Completion criteria
-Repository clonabile da zero che si avvia con un comando documentato e supera l'health check su entrambe le porte.
+### Verifica
+- Test di sicurezza del runner e del compilatore, anche dentro il container.
+- L'esempio di login risponde 200 e 401 (AC-04).
+- `body.emial` è rifiutato con file e riga (AC-05, lato server).
+- Dopo ciclo infinito e memoria esaurita la richiesta successiva funziona (AC-07).
 
-### Dependencies
-Nessuna.
+### Completato quando
+L'immagine risponde con l'handler di esempio, i test passano e nessun punto resta "da verificare".
 
-## Milestone 2 — Autenticazione e modello dati di base
-### Objective
-Utenti reali possono autenticarsi; esistono in DB le tabelle fondamentali (`users`, `environments`, `sessions`, `groups`, `tags`, `mock_routes`, `dynamic_rules`) con l'environment singleton seedato.
+### Dipende da
+Niente.
 
-### Tasks
-1. Definire schema Drizzle per tutte le tabelle elencate nel technical-spec (inclusi indice unico parziale su `mock_routes` e unique su `dynamic_rules.name` per environment).
-2. Migrazione iniziale + script di seed dell'unico `environment`.
-3. Script CLI di creazione utente admin (`create-user`), hashing password con `argon2`.
-4. Endpoint `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`; sessione server-side su cookie `httpOnly`.
-5. Middleware di autenticazione per il Control Plane (tutte le route `/api/*` eccetto login).
-6. Pagina di login minimale in `web` + wrapper di route protette + client `hc<AppType>()` configurato.
+## Milestone 2 — Un team può usare mock statici
 
-### Likely affected areas
-`packages/api/src/db/schema.ts`, `packages/api/src/auth/*`, `packages/api/scripts/create-user.ts`, `packages/web/src/pages/login`, `packages/shared/src/schemas/auth.ts`.
+### Obiettivo
+Sostituire la prima versione per l'uso di base, con progetti separati e un login vero.
 
-### Verification
-Test di integrazione: login con credenziali valide/non valide, `GET /api/me` con/senza sessione, logout invalida la sessione; verifica manuale del login da browser.
+### Attività
+1. Schema SQLite, migrazioni e copia automatica prima di applicarle.
+2. Better Auth: link di configurazione, inviti, password, OIDC, reimpostazione.
+3. Progetti, membri e controllo dei permessi in un solo punto dell'API.
+4. Changeset per route e varianti statiche, con versioni attese e conflitti.
+5. Gateway: prefisso progetto, matching, CORS, preflight, HEAD, limiti, errori.
+6. Separazione dei cookie e controllo degli hostname.
+7. Dashboard: accesso, progetti, elenco con filtri, editor statico, membri. Stati vuoti, caricamento, errore e permesso negato inclusi. Testi pronti per due lingue.
+8. Compose di esempio, `mockme backup` e `restore`, README nuovo.
+9. Rimuovere `packages/{api,web,shared}` e il Postgres del compose.
 
-### Completion criteria
-Un utente creato via script può autenticarsi dalla UI e ottenere una sessione valida; un utente non autenticato riceve `401` su ogni endpoint protetto.
+### Aree
+`apps/server/src/{auth,db,management,gateway}`, `apps/dashboard`, `packages/contracts`, `docker-compose.yml`, `README.md`.
 
-### Dependencies
+### Verifica
+- AC-01, AC-02, AC-03 e AC-14 per le route statiche.
+- Prova dei permessi per ogni ruolo e ogni operazione.
+- Un handler di prova non vede mai il cookie della dashboard.
+- Backup a server acceso, ripristino su un volume vuoto, stesse risposte.
+
+### Completato quando
+Una persona mai vista prima installa MockMe dal README e collega un frontend. FR-01–FR-13 sono coperti.
+
+### Dipende da
 Milestone 1.
 
-## Milestone 3 — CRUD Mock Route statiche e Gateway happy path
-### Objective
-Il ciclo completo "crea route statica → interrogala via HTTP reale" funziona: questo è lo slice che dimostra per primo il valore centrale del prodotto (FR-02, FR-06, FR-07, FR-18, FR-19).
+## Milestone 3 — I mock hanno logica e memoria
 
-### Tasks
-1. Endpoint Management API: `POST/GET/PATCH/DELETE /api/mock-routes` (senza ancora Dynamic Rules/group/tag, che arrivano in M4/M6) — validazione Zod condivisa da `shared`.
-2. Enforcement dell'unicità method+path attiva sia applicativo (errore chiaro pre-insert) sia a livello DB (indice parziale, già creato in M2).
-3. Modulo `router-cache`: costruzione del router Hono da tutte le route `enabled = true`, esposto come riferimento sostituibile atomicamente.
-4. Hook di invalidazione: ogni create/update/delete/enable/disable che cambia lo stato "attivo" di una route ricostruisce e sostituisce il router prima di rispondere con successo al client.
-5. Handler del Gateway: matching su method+path (inclusi path params), estrazione `params`/`query`, applicazione di status/headers/body configurati; `404` se nessun match.
-6. UI minimale in `web`: lista route (senza filtri avanzati, arrivano in M4) + form di creazione/modifica basilare (method, path, nome, status, headers, body JSON).
+### Obiettivo
+Portare il cuore del prodotto nella dashboard.
 
-### Likely affected areas
-`packages/api/src/control-plane/mock-routes.ts`, `packages/api/src/runtime/router-cache.ts`, `packages/api/src/runtime/gateway.ts`, `packages/web/src/pages/routes/*`.
+### Attività
+1. Varianti TypeScript nei changeset e "Converti in TypeScript".
+2. Editor Monaco con `$types`, file condivisi, errori del server e recupero del testo non salvato.
+3. Salvataggio di più file insieme, elenco delle route rotte, confronto dei conflitti.
+4. `state.ts`, stato persistente e coda per sessione.
+5. Sessioni da base URL e header, limiti, scadenza, ripristino da dashboard e via HTTP.
+6. Tester con log e differenze di stato, senza salvare di norma.
+7. Form multipart con metadati dei file.
 
-### Verification
-Test di integrazione: creare `GET /health` e ottenere `200 {"status":"ok"}` chiamando la porta del Gateway; creare `GET /users/:id` e verificare che `GET /users/42` matchi con `params.id === "42"` mentre `POST /users/42` non matchi; tentare di creare due route attive identiche → errore; chiamata a path non esistente → `404`.
+### Aree
+`apps/server/src/{compiler,state,gateway}`, `apps/dashboard`, `packages/sdk`.
 
-### Completion criteria
-Il flow "Quickstart" del product-spec funziona end-to-end, verificabile anche manualmente con `curl`.
+### Verifica
+- AC-04, AC-05 e AC-06 dalla dashboard; AC-08; AC-14 per il codice.
+- Parti di AC-09 e AC-10 su isolamento, riavvio e ripristino.
+- Modifiche contemporanee a due file, valide da sole e incompatibili insieme: solo una passa.
 
-### Dependencies
+### Completato quando
+Un frontend completa registrazione, login e un CRUD contro MockMe, con due sessioni isolate. FR-14–FR-20, FR-22–FR-26 e FR-29 sono coperti.
+
+### Dipende da
 Milestone 2.
 
-## Milestone 4 — Group, Tag, ricerca e filtri, enable/disable
-### Objective
-La dashboard resta comprensibile a centinaia di route: organizzazione (FR-14) e ricerca (FR-15, FR-16, FR-17) complete.
+## Milestone 4 — MockMe è comodo tutti i giorni
 
-### Tasks
-1. Endpoint CRUD `/api/groups` e `/api/tags`; associazione many-to-many route↔tag.
-2. Estendere il form route con selezione Group (singolo) e Tags (multipli).
-3. Dashboard: barra di ricerca testuale (path/nome) + filtri combinabili (method, group, tag, enabled/disabled).
-4. Toggle enabled/disabled wired alla stessa invalidazione della router-cache già introdotta in M3.
+### Obiettivo
+Cambiare situazione in un clic e capire subito cosa è successo.
 
-### Likely affected areas
-`packages/api/src/control-plane/groups.ts`, `.../tags.ts`, `packages/web/src/pages/routes/dashboard.tsx` (ricerca/filtri), componenti di selezione group/tag nel form.
+### Attività
+1. Più varianti per route, scenari, scelta per sessione, endpoint HTTP dello scenario.
+2. Cronologia con header nascosti, conservazione limitata e aggiornamento in tempo reale.
+3. "Apri nel tester" e "Crea questa route" dalla cronologia.
+4. Dati finti con seme fisso. Misurare prima il peso di Faker nell'isolate; se supera gli obiettivi di prestazione, offrire un insieme ridotto.
+5. Guida per Playwright e per i framework frontend più comuni.
 
-### Verification
-Test di integrazione CRUD group/tag; test componente per i filtri (combinazioni method+group+tag+testo restituiscono il sottoinsieme atteso); verifica manuale che disabilitare una route la renda `404` sul Gateway mantenendola visibile in dashboard.
+### Aree
+`apps/server/src/{gateway,history,scenarios}`, `apps/dashboard`, `packages/sdk`, `docs/`.
 
-### Completion criteria
-Con decine di route di test popolate, ogni combinazione di filtro restituisce esattamente le route attese; disable/enable aggiorna il comportamento del Gateway senza riavvio.
+### Verifica
+- AC-09 e AC-10 completi, AC-11.
+- Il token usato nel test non si trova nel file del database.
+- 600 richieste lasciano 500 righe.
+- Stesso seme, stessi dati.
 
-### Dependencies
+### Completato quando
+FR-21, FR-27, FR-28, FR-30 e FR-31 sono coperti.
+
+### Dipende da
 Milestone 3.
 
-## Milestone 5 — Concorrenza ottimistica
-### Objective
-Nessuna sovrascrittura invisibile su update concorrenti (FR-21).
+## Milestone 5 — OpenAPI e versione 1.0
 
-### Tasks
-1. Aggiungere controllo `WHERE id = $1 AND version = $2` (già presente in schema da M2) su tutti gli update di `mock_routes` e `dynamic_rules`; incrementare `version` ad ogni update riuscito.
-2. Zero righe aggiornate → rispondere `409 STALE_VERSION` con `details.currentVersion`.
-3. UI: intercettare `409` nell'editor, mostrare banner di conflitto con azione "ricarica" che rifetcha la route corrente scartando le modifiche locali non salvate.
+### Obiettivo
+Partire da un'API già descritta e pubblicare una versione affidabile.
 
-### Likely affected areas
-`packages/api/src/control-plane/mock-routes.ts` (update handler), equivalente per `dynamic-rules` (introdotto in M6, questo task si applica anche lì una volta disponibile), componente editor in `web`.
+### Attività
+1. Importazione OpenAPI 3.0 e 3.1 con anteprima e motivi per ciò che non è supportato. Riferimenti esterni non scaricati.
+2. Tipi del body e risposte da esempi e schemi.
+3. Reimportazione che conserva le varianti modificate a mano.
+4. Esportazione e importazione del progetto come archivio, con controllo di percorsi e dimensioni.
+5. Prova di carico, controllo di accessibilità, revisione di sicurezza completa.
+6. Testi in inglese e italiano, documentazione pubblica, guida a TLS e aggiornamenti.
+7. Licenza, `CONTRIBUTING`, `SECURITY`, changelog, immagini pubblicate per versione.
 
-### Verification
-Test di integrazione: due update sequenziali sullo stesso record con la stessa `version` di partenza — il primo riesce, il secondo riceve `409`; verifica manuale con due tab browser aperte sulla stessa route.
+### Aree
+`apps/server/src/import`, `packages/contracts`, `docs/`, file di progetto nella radice.
 
-### Completion criteria
-Il flow "Modifica concorrente" del product-spec è riproducibile e produce l'errore atteso, mai una sovrascrittura silenziosa.
+### Verifica
+- AC-12 e AC-13; tutti gli AC sull'immagine candidata.
+- Obiettivi di prestazione rispettati, risultati annotati nella specifica.
+- Aggiornamento dalla versione del milestone 4 senza perdere dati.
 
-### Dependencies
-Milestone 3 (richiede l'update endpoint di mock-routes). Applicabile a `dynamic_rules` dopo Milestone 6.
+### Completato quando
+FR-32 e FR-33 sono coperti, la verifica finale passa e Bianca approva la pubblicazione.
 
-## Milestone 6 — Motore di esecuzione sandboxed delle Dynamic Rules
-### Objective
-Milestone a rischio più alto: dimostrare che il codice utente TypeScript può essere compilato, validato ed eseguito in modo sicuro, isolato e limitato — indipendentemente dall'integrazione nel body delle risposte (che arriva in M7).
+### Dipende da
+Milestone 4 e scelta della licenza.
 
-### Tasks
-1. Modulo `rule-executor`: dato sorgente TS validato, transpila con `esbuild.transformSync`, esegue dentro un `ivm.Isolate` nuovo per invocazione con `memoryLimit` e `timeout` configurati, iniettando esclusivamente l'oggetto `context` (via `ExternalCopy`).
-2. Mappatura uniforme degli errori (timeout, memory limit, eccezione applicativa) su `RULE_EXECUTION_ERROR` strutturato, mai una propagazione che termini il processo host.
-3. Compile-gate server-side al salvataggio: validazione con il compiler TypeScript (`transpileModule`/`Program`), rifiuto (`RULE_COMPILE_ERROR` con diagnostica) se ci sono errori.
-4. Endpoint CRUD `/api/dynamic-rules` (nome univoco per environment, sorgente, compile-gate applicato su create/update).
-5. **Suite di test di sicurezza dedicata** (vedi Verification): questa è la condizione di completamento primaria del milestone, non un extra.
-6. UI minimale (lista rule, textarea semplice senza Monaco — l'editor completo arriva in M8): questo milestone prova il motore, non l'esperienza di editing.
+## Milestone 6 — API vera e rete imperfetta
 
-### Likely affected areas
-`packages/api/src/runtime/rule-executor.ts`, `packages/api/src/control-plane/dynamic-rules.ts`, `packages/web/src/pages/rules/*` (minimale).
+### Obiettivo
+Usare MockMe anche quando l'API vera esiste a metà.
 
-### Verification
-- Funzionale: una rule che restituisce `request.params.id`, una che legge `request.body.username`, una che restituisce un oggetto/array/numero/boolean/null — tutte verificate con l'output atteso e il tipo preservato.
-- Sicurezza (obbligatoria): asserire che dentro la rule `process`, `require`, l'accesso a filesystem e a `fetch`/rete risultano `undefined` o lanciano; un loop infinito (`while(true){}`) termina per timeout entro il limite configurato senza bloccare il processo Node ospite; uno script che alloca memoria in loop termina con errore controllato senza crash del processo; due esecuzioni concorrenti, una fallimentare e una valida, non si influenzano a vicenda (nessuno stato condiviso).
-- Compile-gate: sorgente con errore di sintassi/tipo viene rifiutato al salvataggio con diagnostica leggibile.
+### Attività
+1. Proxy per le route mancanti, con elenco di host dell'admin e controllo di DNS e redirect.
+2. Registrazione avviata a mano, revisione, nascondimento dei segreti, conversione in varianti.
+3. Ritardi variabili ed errori casuali per sessione, con seme fisso.
+4. Webhook dopo la risposta, con elenco di host, scadenza ed esito in cronologia.
 
-### Completion criteria
-La suite di sicurezza passa integralmente; una rule può leggere ogni campo del `MockRuleContext` (FR-10) e restituire ciascuno dei tipi richiesti (FR-09) tramite l'endpoint dedicato, indipendentemente dal fatto che sia già collegata a una route.
+### Aree
+`apps/server/src/{proxy,webhooks,gateway}`, `apps/dashboard`.
 
-### Dependencies
-Milestone 2 (richiede tabella `dynamic_rules`, utenti per `created_by`/`updated_by`). Indipendente da M3/M4/M5: eseguibile in parallelo.
+### Verifica
+- Host non autorizzato, indirizzo privato dopo DNS e redirect verso un altro host sono bloccati.
+- Una route esistente vince sempre sul proxy.
+- Una registrazione non contiene i token inviati.
+- Con lo stesso seme gli errori casuali si ripetono uguali.
 
-## Milestone 7 — Risoluzione placeholder nel Gateway
-### Objective
-Collegare il motore di M6 al body delle risposte: le route diventano realmente dinamiche (FR-09).
+### Completato quando
+FR-34–FR-37 sono coperti e con elenco vuoto non parte nessuna chiamata esterna.
 
-### Tasks
-1. Implementare il walker ricorsivo del template JSON del response body: stringa esattamente `{{name}}` → sostituzione tipizzata (risultato grezzo della rule, non stringificato); stringa contenente `{{name}}` come sotto-parte → interpolazione con `String(...)`, con `JSON.stringify` per risultati non primitivi per evitare `[object Object]`.
-2. Placeholder che referenzia un nome di rule inesistente → errore di configurazione controllato (non un placeholder letterale nel body).
-3. Ogni occorrenza di un placeholder esegue la rule indipendentemente (nessuna memoizzazione tra occorrenze nello stesso response, comportamento documentato).
-4. Integrare il walker nella pipeline del Gateway (M3) subito prima di scrivere la risposta HTTP.
-5. Estendere il logging strutturato del Gateway (già previsto nel technical-spec) per includere l'esito della risoluzione placeholder (successo/errore/nome rule coinvolta).
+### Dipende da
+Milestone 5.
 
-### Likely affected areas
-`packages/api/src/runtime/gateway.ts`, nuovo `packages/api/src/runtime/placeholder-resolver.ts`.
+## Milestone 7 — Lavoro di team, CLI e Git
 
-### Verification
-Test di integrazione riproducenti esattamente gli esempi del product-spec: `{{userId}}` da `params.id`, `{{username}}` da `request.body.username`, `{{currentTimestamp}}`, un placeholder che restituisce un oggetto nidificato con tipo preservato, `"Hello {{username}}"` interpolato come stringa, un placeholder con nome di rule inesistente che produce l'errore controllato atteso.
+### Obiettivo
+Rendere i mock revisionabili come il resto del codice.
 
-### Completion criteria
-Tutti gli esempi concreti del product-spec relativi ai placeholder producono l'output atteso attraverso una chiamata HTTP reale al Gateway.
+### Attività
+1. Versioni a ogni salvataggio, confronto e ripristino come nuovo changeset.
+2. Registro delle azioni di gestione, senza segreti né contenuto dei body.
+3. Token personali con progetti, permessi e scadenza.
+4. CLI con `login`, `pull`, `check` e `push`, sullo stesso albero di file dell'editor.
+5. Esempio di CI che controlla i tipi e carica i mock.
+6. Sottodomini facoltativi per progetto.
 
-### Dependencies
-Milestone 3 (pipeline Gateway) e Milestone 6 (motore di esecuzione).
+### Aree
+`packages/cli`, `apps/server/src/{management,auth,gateway}`, `apps/dashboard`.
 
-## Milestone 8 — Route Editor completo (tabs + Monaco)
-### Objective
-Sostituire i form minimali di M3/M4/M6 con l'editor completo richiesto dal prodotto: General / Response / Dynamic Rules / Test (il tab Test arriva pienamente funzionante in M9, qui si predispone la navigazione).
+### Verifica
+- `pull` seguito da `push` senza modifiche non crea versioni.
+- `push` su una versione superata è rifiutato con le differenze.
+- Un token limitato a un progetto non vede gli altri; revocato, smette subito di funzionare.
+- Ogni azione di gestione produce una riga nel registro.
 
-### Tasks
-1. Layout a tab nell'editor di route: General (nome, method, path, group, tags, stato), Response (status, headers, body JSON), Dynamic Rules (selezione/creazione rule usate dalla route).
-2. Integrare Monaco (`@monaco-editor/react`) per l'editing del sorgente TS delle rule, con `typescriptDefaults.addExtraLib` che carica il `.d.ts` di `MockRuleContext` da `shared` per autocomplete su `request.body/params/query/headers`.
-3. Diagnostica live in Monaco basata sul language service TS integrato (nessuna chiamata di rete per la diagnostica in editing; il compile-gate server-side di M6 resta comunque l'unica barriera reale al salvataggio).
-4. Vista "quali route usano questa rule" derivata da una query sulle route il cui `response_body_template` referenzia il nome della rule (scan lato server o mantenimento di un indice derivato al salvataggio — scegliere lo scan on-demand per semplicità, dato il volume atteso).
+### Completato quando
+FR-38–FR-42 sono coperti.
 
-### Likely affected areas
-`packages/web/src/pages/routes/editor/*` (nuovo layout a tab), `packages/web/src/components/rule-editor/monaco-rule-editor.tsx`, `packages/shared/src/rule-context.d.ts`.
+### Dipende da
+Milestone 5.
 
-### Verification
-Test di componente per ciascun tab (rendering, validazione client-side coerente con gli schemi Zod condivisi); verifica **manuale** dell'autocomplete/diagnostica Monaco in browser (esplicitamente a basso valore da automatizzare oltre il compile-gate server-side già coperto in M6).
+## Verifica finale della 1.0
+Sull'immagine pubblicabile, da un volume vuoto:
+1. Installazione dal README, primo account, invito di un editor e di un viewer.
+2. Importazione di un OpenAPI e aggiunta di un login in TypeScript.
+3. Frontend su un'altra origine che esegue login e CRUD.
+4. Due sessioni con scenari diversi, senza interferenze.
+5. Handler bloccato di proposito mentre le altre sessioni continuano a rispondere.
+6. Riavvio, backup, ripristino altrove, stesse risposte.
+7. AC-01–AC-14 verdi nella CI.
 
-### Completion criteria
-Un utente può navigare tutte le sezioni di una route dallo stesso editor, scrivere una rule con autocomplete funzionante su `request.*`, e vedere un errore di sintassi evidenziato prima ancora di salvare.
-
-### Dependencies
-Milestone 4 (group/tag nel form), Milestone 6 (rule da selezionare/editare), Milestone 7 (per mostrare in modo coerente quali placeholder sono risolvibili).
-
-## Milestone 9 — Tester integrato
-### Objective
-Un developer verifica una route (statica o dinamica) senza toccare il proprio frontend (FR-20).
-
-### Tasks
-1. Endpoint `POST /api/mock-routes/:id/test`: accetta path params/query/headers/body forniti dall'utente, esegue la stessa pipeline del Gateway (matching già noto per id, risoluzione placeholder inclusa) **in-process**, senza passare da una vera richiesta HTTP al Gateway.
-2. UI tab "Test" nell'editor: input dinamici per ogni `:param` rilevato nel path, editor key/value per query e headers, editor JSON per il body.
-3. Rendering di status, headers e body della risposta generata; rendering esplicito di eventuali `RULE_EXECUTION_ERROR`/`RULE_COMPILE_ERROR` con il nome della rule coinvolta.
-
-### Likely affected areas
-`packages/api/src/control-plane/mock-routes.ts` (nuovo endpoint test), `packages/web/src/pages/routes/editor/test-tab.tsx`.
-
-### Verification
-Test di integrazione sull'endpoint test per una route statica e una dinamica, incluso un caso con rule che fallisce deliberatamente (assert che l'errore sia riportato con lo stesso formato usato dal Gateway reale); verifica manuale end-to-end confrontando l'output del Tester con una chiamata `curl` reale sullo stesso path — devono coincidere.
-
-### Completion criteria
-Il flow "Creare una route dinamica" del product-spec, passo 5 ("l'utente usa il Tester per verificare il comportamento con diversi body"), è interamente eseguibile dalla UI.
-
-### Dependencies
-Milestone 7 (risoluzione placeholder), Milestone 8 (tab Test nell'editor).
-
-## Final system verification
-Percorso end-to-end unico che copre tutte le condizioni di "MVP funzionalmente completo" elencate nel product-spec, eseguito manualmente (o come script Playwright) in sequenza:
-1. Due utenti diversi si autenticano e vedono lo stesso insieme di route (M2).
-2. Login → crea `GET /health` statica → salva → chiamata HTTP reale sulla porta del Gateway restituisce `200 {"status":"ok"}` (M3).
-3. Crea `GET /users/:id`, verifica `params.id` via una rule dedicata, chiamata reale `GET /users/42` (M3, M6, M7).
-4. Crea `POST /login` la cui risposta dipende dal body, verificata nel Tester con più body diversi (M6, M7, M9).
-5. Un placeholder che restituisce un oggetto produce JSON nidificato reale nel body della risposta reale (M7).
-6. Una rule con errore di sintassi non può essere salvata; una rule con errore runtime produce un errore controllato visibile nel Tester senza impattare altre route (M6, M8, M9).
-7. Filtra la dashboard per method+group+tag+testo (M4).
-8. Disabilita una route: il Gateway risponde `404`, la route resta visibile in dashboard (M3, M4).
-9. Due update concorrenti sulla stessa route: il secondo viene rifiutato con `409` (M5).
-
-## Deferred work
-Esplicitamente fuori dall'MVP (elencato anche nel product-spec, "Non-goals"): Scenarios multipli per route, simulazione di latenza/network, request matching avanzato su body/header/query, CRUD collections stateful, fake auth/pagination helper/random data generator dedicati, versioning delle route, import/export OpenAPI, GraphQL/WebSocket mocking, collaborative editing realtime, multi-environment UI, RBAC granulare, protezione del Gateway con API key/token/network policy.
-
-**Raccomandazione per il primo lavoro post-MVP**: Request Inspector (persistenza + UI sopra il logging strutturato già introdotto in M7), per il rapporto utilità/complessità esplicitamente segnalato nella visione di prodotto — il formato di log è già stato progettato in M7 per non richiedere un ridisegno.
+## Rimandato
+Da valutare dopo il milestone 7, in base a chi lo chiede:
+- GraphQL, WebSocket e SSE nei mock.
+- Server MCP per creare mock da un agente.
+- Contenuto dei file caricati e risposte binarie.
+- Modifica contemporanea dello stesso file in tempo reale.
+- Runner in un container separato come configurazione ufficiale.
+- Postgres e più istanze.

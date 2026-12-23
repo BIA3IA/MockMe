@@ -71,4 +71,4 @@ packages/
   shared/   schemi Zod e tipi del contesto delle rule
 ```
 
-Il resto è in [product-spec](docs/product-spec.md), [technical-spec](docs/technical-spec.md), [roadmap](docs/roadmap.md) e nel [diario dei lavori](docs/progress.md). I nove milestone della roadmap sono tutti fatti.
+Questo README descrive la versione attuale. La riprogettazione di MockMe 2, non ancora iniziata, è in [product-spec](docs/product-spec.md), [technical-spec](docs/technical-spec.md) e [roadmap](docs/roadmap.md). Come è nata la versione attuale è nel [diario dei lavori](docs/progress.md).
