@@ -319,11 +319,15 @@ Nessuno blocca l'inizio. Ognuno ha un ripiego.
 
 | Punto | Ripiego |
 | --- | --- |
-| Interruzione di un controllo dei tipi troppo lungo con l'API asincrona | Compilatore in un processo figlio nostro, ucciso alla scadenza |
 | `isolated-vm`, `better-sqlite3` e `--permission` nell'immagine Docker, amd64 e arm64. Fuori da Docker il caricamento di `isolated-vm` richiede anche la lettura di `/etc/alpine-release` | Immagine Debian slim, permessi in lettura aggiuntivi e documentati |
 | Better Auth con Hono 5 e Drizzle su SQLite | Montaggio diretto dell'handler `Request`/`Response` |
 | Monaco con `$types` virtuali per route | Tipi inviati dal server alla sola route aperta |
-| Riga giusta negli errori attraverso bundle e source map | Un bundle non minimizzato con mappa per file |
+
+### Già verificati
+| Punto | Esito |
+| --- | --- |
+| Interruzione di un controllo dei tipi troppo lungo con l'API asincrona | Funziona senza ripiego. `close()` chiude lo standard input di `tsc`, che termina anche a metà di un controllo; quello dopo avvia un processo nuovo. Durante un controllo ostile `tsc` ha superato i 600 MB in 4 s: serve un limite di memoria sul container |
+| Riga giusta negli errori attraverso bundle e source map | Funziona con un solo bundle non minimizzato e la sua source map: file, riga e colonna sono quelli originali, anche in un file di `lib/` |
 
 ## Blocchi tecnici
 Nessuno.

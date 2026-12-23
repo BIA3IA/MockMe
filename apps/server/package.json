@@ -1,0 +1,21 @@
+{
+  "name": "@mockme/server",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b && tsc -p test",
+    "test": "tsc -b && vitest run"
+  },
+  "dependencies": {
+    "@mockme/runner": "workspace:*",
+    "@mockme/sdk": "workspace:*",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.0",
+    "vitest": "^5.1.2"
+  }
+}

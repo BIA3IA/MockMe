@@ -1,0 +1,10 @@
+{
+  "extends": "../../../tsconfig.v2.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["."]
+}

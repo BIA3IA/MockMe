@@ -36,6 +36,28 @@ importers:
         specifier: ^8.18.2
         version: 8.69.0(eslint@9.39.5(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.9.3)
 
+  apps/server:
+    dependencies:
+      '@mockme/runner':
+        specifier: workspace:*
+        version: link:../../packages/runner
+      '@mockme/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.0
+        version: 26.6.12
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.12)(jsdom@25.0.1(supports-color@8.1.1))(vite@6.4.3(@types/node@26.6.12)(tsx@4.23.13))
+
   packages/api:
     dependencies:
       '@hono/node-server':
