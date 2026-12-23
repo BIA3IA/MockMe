@@ -3,3 +3,9 @@ dist
 build
 coverage
 pnpm-lock.yaml
+# MockMe 2: formattati da Biome
+apps
+packages/sdk
+packages/runner
+biome.json
+tsconfig.v2.json

@@ -12,11 +12,17 @@
   "scripts": {
     "dev": "concurrently -n api,web -c blue,green \"pnpm --filter @mockme/api dev\" \"pnpm --filter @mockme/web dev\"",
     "build": "pnpm -r run build",
+    "build:v2": "pnpm --filter './packages/{sdk,runner}' --filter './apps/*' run build",
+    "build:legacy": "pnpm --filter './packages/{api,web,shared}' run build",
+    "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
-    "lint": "eslint .",
-    "format": "prettier --write ."
+    "test:v2": "pnpm --filter './packages/{sdk,runner}' --filter './apps/*' run test",
+    "test:legacy": "pnpm --filter './packages/{api,web,shared}' run test",
+    "lint": "eslint . && biome check",
+    "format": "prettier --write . && biome check --write"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@eslint/js": "^9.17.0",
     "concurrently": "^9.1.2",
     "eslint": "^9.17.0",

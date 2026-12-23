@@ -11,6 +11,10 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/.vite/**",
       "**/coverage/**",
+      // MockMe 2: controllati da Biome
+      "apps/**",
+      "packages/sdk/**",
+      "packages/runner/**",
     ],
   },
   js.configs.recommended,
