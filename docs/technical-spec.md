@@ -75,7 +75,7 @@ Le cartelle `packages/{api,web,shared}` restano finché il milestone 2 non le so
 6. Handler: si entra nella coda della sessione, si legge lo stato, si esegue nel runner, si salva lo stato se è cambiato, si esce dalla coda.
 7. Si attende il ritardo **fuori dalla coda**, si risponde e si aggiunge la richiesta alla cronologia.
 
-La coda per `(progetto, sessione)` garantisce FR-23 senza transazioni aperte durante l'esecuzione. Il prezzo è che gli handler della stessa sessione vanno uno alla volta, ognuno per al massimo 500 ms.
+La coda per `(progetto, sessione)` garantisce FR-23 senza transazioni aperte durante l'esecuzione. Il prezzo è che gli handler della stessa sessione vanno uno alla volta, ognuno per al massimo 500 ms, o 2 s quando il runner va ucciso. Anche ripristino, cambio di scenario e scadenza della sessione passano dalla coda, così un handler in corso non riscrive lo stato appena ripristinato.
 
 ### Salvataggio
 Tutte le modifiche a route e file passano da un **changeset**, cioè un elenco di creazioni, modifiche ed eliminazioni con le versioni attese.
@@ -234,7 +234,7 @@ I cookie si condividono tra porte dello stesso host. Se dashboard e mock usasser
 - il Gateway toglie comunque i cookie della dashboard da richieste, cronologia e `Set-Cookie`.
 
 ### Dati
-- Header sensibili nascosti prima della scrittura, non solo in visualizzazione. I body non sono analizzati: la dashboard lo dice, e un progetto può disattivarne il salvataggio.
+- Header sensibili nascosti prima della scrittura, non solo in visualizzazione. Body e query non sono analizzati: la dashboard lo dice, e un progetto può disattivarne il salvataggio.
 - Token di invito e configurazione salvati come hash, monouso, con scadenza.
 - `MOCKME_SECRET` è obbligatorio e non viene mai scritto nei log.
 - Il proxy (FR-34) e i webhook (FR-37) accettano solo host in un elenco deciso dall'admin. Elenco vuoto: funzione spenta. L'indirizzo si verifica anche dopo la risoluzione DNS e a ogni redirect.
