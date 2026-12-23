@@ -1,0 +1,12 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.v2.json
+!apps
+!packages/sdk
+!packages/runner
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/.env*

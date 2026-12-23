@@ -3,6 +3,8 @@ packages:
   - "packages/*"
 allowBuilds:
   argon2: true
+  # Usa i binari già pronti nel pacchetto.
+  better-sqlite3: false
   esbuild: true
   isolated-vm: true
 # Solo per packages/web: senza, jest-dom estende i tipi del Vitest sbagliato.

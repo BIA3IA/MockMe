@@ -1,7 +1,7 @@
 # MockMe 2 — Roadmap
 
 ## Stato
-Pronta per il milestone 1. Nessun lavoro della versione 2 è iniziato.
+Milestone 1 realizzato. Il prossimo è il milestone 2.
 
 Prima della release 1.0 va scelta la licenza, vedi [product-spec](product-spec.md#decisioni-di-prodotto-aperte).
 
@@ -27,7 +27,7 @@ Togliere i rischi tecnici prima di costruire interfaccia e database.
 4. Realizzare il compilatore: albero virtuale, `$types`, controllo, bundle, source map.
 5. Collegare un Gateway minimo a un progetto letto da una cartella di esempio.
 6. Costruire l'immagine Docker e provare lì i moduli nativi, amd64 e arm64.
-7. Chiudere tutti i punti in [Da verificare](technical-spec.md#da-verificare-nel-milestone-1), aggiornando la specifica con l'esito.
+7. Chiudere tutti i punti in [Verifiche del milestone 1](technical-spec.md#verifiche-del-milestone-1), aggiornando la specifica con l'esito.
 8. Aggiungere la CI: lint, tipi, test, build dell'immagine.
 
 ### Aree
@@ -40,7 +40,7 @@ Togliere i rischi tecnici prima di costruire interfaccia e database.
 - Dopo ciclo infinito e memoria esaurita la richiesta successiva funziona (AC-07).
 
 ### Completato quando
-L'immagine risponde con l'handler di esempio, i test passano e nessun punto resta "da verificare".
+L'immagine risponde con l'handler di esempio, i test passano e nessun punto tecnico resta da verificare.
 
 ### Dipende da
 Niente.
