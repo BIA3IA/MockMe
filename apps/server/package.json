@@ -6,16 +6,24 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b && tsc -p test",
-    "test": "tsc -b && vitest run"
+    "test": "tsc -b && vitest run",
+    "start": "node dist/main.js examples/login"
   },
   "dependencies": {
+    "@hono/node-server": "2.1.13",
     "@mockme/runner": "workspace:*",
     "@mockme/sdk": "workspace:*",
     "esbuild": "0.28.2",
+    "hono": "5.0.5",
     "typescript": "7.1.2"
   },
   "devDependencies": {
+    "@better-auth/drizzle-adapter": "1.7.31",
+    "@types/better-sqlite3": "9.6.0",
     "@types/node": "^26.6.0",
+    "better-auth": "1.7.31",
+    "better-sqlite3": "13.2.0",
+    "drizzle-orm": "0.45.4",
     "vitest": "^5.1.2"
   }
 }

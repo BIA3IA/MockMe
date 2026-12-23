@@ -47,3 +47,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:legacy
       - run: pnpm run test:legacy
+
+  # Runner nativi: su arm64 i moduli nativi girano davvero, senza emulazione.
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test dentro il container
+        run: docker build --target test --output type=cacheonly .
+      - run: docker build --tag mockme .
+      - name: L'immagine risponde con l'handler di esempio
+        run: |
+          docker run --detach --name mockme --publish 127.0.0.1:4001:4001 \
+            --memory 1g --read-only --cap-drop ALL mockme
+          login() {
+            curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --retry 30 --retry-delay 1 --retry-all-errors \
+              --json "{\"email\":\"ada@example.com\",\"password\":\"$1\"}" \
+              http://127.0.0.1:4001/example/login
+          }
+          test "$(login secret)" = 200
+          test "$(login wrong)" = 401
+      - if: failure()
+        run: docker logs mockme

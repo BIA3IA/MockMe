@@ -1,7 +1,7 @@
 # MockMe 2 — Specifica tecnica
 
 ## Status
-Pianificazione completa. I rischi principali sono stati provati fuori dal repo il 23 dicembre 2026; i [punti ancora da verificare](#da-verificare-nel-milestone-1) sono compiti del milestone 1.
+Pianificazione completa. I rischi principali sono stati provati prima e durante il milestone 1: gli esiti sono in [Verifiche del milestone 1](#verifiche-del-milestone-1).
 
 Il comportamento del prodotto sta in [product-spec](product-spec.md), l'ordine dei lavori in [roadmap](roadmap.md). La specifica precedente si legge con `git show 790f76b:docs/technical-spec.md`.
 
@@ -53,8 +53,8 @@ Le cartelle `packages/{api,web,shared}` restano finché il milestone 2 non le so
 | Tipi e bundle | TypeScript, esbuild | 7.1.2, 0.28.2 |
 | Dashboard | React, Vite, TanStack Router e Query, Tailwind, shadcn/ui, Monaco | 19.3.1, 8.4.5, 1.172.0, 5.108.9, 4.3.5 |
 | Validazione | Zod | 4.6.7 |
-| Lint e formato | Biome | da fissare |
-| Test | Vitest, Playwright | da fissare |
+| Lint e formato | Biome | 2.6.11 |
+| Test | Vitest, Playwright | 5.1.2, da fissare |
 
 ## Componenti e responsabilità
 - **Management API** (`/api/*`, porta 4000): sessione utente, permessi, modifiche. Serve anche i file della dashboard. È l'unica a scrivere le configurazioni.
@@ -67,7 +67,7 @@ Le cartelle `packages/{api,web,shared}` restano finché il milestone 2 non le so
 ## Flussi
 
 ### Richiesta a un mock
-1. Dal primo segmento del path si ricavano progetto e sessione: `/{slug}` o `/{slug}~{sessione}`. Il resto è il path della route.
+1. Dal primo segmento del path si ricavano progetto e sessione: `/{slug}` o `/{slug}~{sessione}`. Senza nome vale la sessione comune, che si chiama `default`. Il resto è il path della route.
 2. Se il resto inizia con `/__mockme/` si va alle [operazioni di sessione](#operazioni-di-sessione-sul-gateway).
 3. Si risolve la route sulla tabella in memoria della revisione corrente. OPTIONS senza route esplicita con gli header di preflight riceve 204; HEAD senza route esplicita usa GET.
 4. Si sceglie la variante: scelta della sessione, poi scenario attivo, poi predefinita.
@@ -181,6 +181,7 @@ Stesso formato più l'header `x-mockme-error: <codice>`, così un 500 simulato n
 | Codice | Status |
 | --- | --- |
 | `PROJECT_NOT_FOUND`, `ROUTE_NOT_FOUND` (con suggerimenti) | 404 |
+| `INVALID_SESSION` | 400 |
 | `INVALID_BODY` | 400 |
 | `BODY_TOO_LARGE` | 413 |
 | `HANDLER_ERROR`, `INVALID_REPLY`, `STATE_TOO_LARGE` | 500 |
@@ -276,7 +277,7 @@ L'editor usa il motore TypeScript di Monaco per i suggerimenti immediati. Fa fed
 - Pulizia di cronologia e sessioni all'avvio e ogni ora.
 
 ## Distribuzione
-Immagine Docker per amd64 e arm64, utente non root, volume `/data`. Il volume deve essere un disco locale: SQLite in WAL non funziona bene su file system di rete.
+Immagine Docker per amd64 e arm64, utente non root, volume `/data`. Funziona con file system in sola lettura e senza capability. Il volume deve essere un disco locale: SQLite in WAL non funziona bene su file system di rete.
 
 | Variabile | Significato |
 | --- | --- |
@@ -316,19 +317,15 @@ Ogni criterio di accettazione ha almeno un test che ne riporta l'ID nel nome.
 | SPA servita dal server | Nessun contenuto da indicizzare, un solo artefatto | SSR: complessità senza vantaggi qui |
 | Biome | Non dipende dall'API di TypeScript, cambiata con la 7 | ESLint con `typescript-eslint`: più regole, ma da verificare con TypeScript 7.1 |
 
-## Da verificare nel milestone 1
-Nessuno blocca l'inizio. Ognuno ha un ripiego.
+## Verifiche del milestone 1
+Tutti i punti aperti prima dell'implementazione sono chiusi. Nessun ripiego è servito.
 
-| Punto | Ripiego |
-| --- | --- |
-| `isolated-vm`, `better-sqlite3` e `--permission` nell'immagine Docker, amd64 e arm64. Fuori da Docker il caricamento di `isolated-vm` richiede anche la lettura di `/etc/alpine-release` | Immagine Debian slim, permessi in lettura aggiuntivi e documentati |
-| Better Auth con Hono 5 e Drizzle su SQLite | Montaggio diretto dell'handler `Request`/`Response` |
-| Monaco con `$types` virtuali per route | Tipi inviati dal server alla sola route aperta |
-
-### Già verificati
 | Punto | Esito |
 | --- | --- |
-| Interruzione di un controllo dei tipi troppo lungo con l'API asincrona | Funziona senza ripiego. `close()` chiude lo standard input di `tsc`, che termina anche a metà di un controllo; quello dopo avvia un processo nuovo. Durante un controllo ostile `tsc` ha superato i 600 MB in 4 s: serve un limite di memoria sul container |
+| `isolated-vm`, `better-sqlite3` e `--permission` nell'immagine Docker, amd64 e arm64 | Funzionano su Alpine con i binari già pronti dei due pacchetti, senza compilatore C++. Il runner legge anche `/etc/alpine-release`, che serve a caricare la variante musl. La CI esegue i test dentro il container su macchine native delle due architetture |
+| Better Auth con Hono 5 e Drizzle su SQLite | Funziona con l'handler montato su `/api/auth/*` e `@better-auth/drizzle-adapter`: registrazione, accesso, password sbagliata, sessione e uscita (`apps/server/test/auth-stack.test.ts`) |
+| Monaco con `$types` virtuali per route | Funziona in Chromium con Monaco 0.56.0: un modello per file sotto `file:///`, `mockme` e `globals.d.ts` come librerie aggiuntive, `setEagerModelSync(true)`. Ogni route ha i propri parametri, e una modifica a `state.ts` si vede subito nelle altre. Monaco contiene TypeScript 5.9.3, il server 7.1.2: in caso di differenze fa fede il server. Prova manuale, il test automatico arriva con l'editor nel milestone 3 |
+| Interruzione di un controllo dei tipi troppo lungo con l'API asincrona | Funziona senza ripiego. `close()` chiude lo standard input di `tsc`, che termina anche a metà di un controllo; quello dopo avvia un processo nuovo. Durante un controllo ostile `tsc` ha superato i 600 MB in 4 s: serve un limite di memoria sul container (`docker run --memory`) |
 | Riga giusta negli errori attraverso bundle e source map | Funziona con un solo bundle non minimizzato e la sua source map: file, riga e colonna sono quelli originali, anche in un file di `lib/` |
 
 ## Blocchi tecnici

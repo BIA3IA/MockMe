@@ -1,0 +1,4 @@
+{
+  "slug": "example",
+  "routes": [{ "folder": "login", "method": "POST", "path": "/login" }]
+}
