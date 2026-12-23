@@ -1,0 +1,23 @@
+{
+  "name": "@mockme/sdk",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Tipi e funzioni che gli handler importano da `mockme`",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b && tsc -p test",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
