@@ -9,7 +9,8 @@ import {
   ScriptTarget,
 } from "typescript/async";
 import { createFileSystemWithLib } from "typescript/fs";
-import type { Problem } from "./project.ts";
+import { forbiddenCalls, forbiddenSourceMaps, problemAt } from "./forbidden.ts";
+import { type Problem, SDK_FILE } from "./project.ts";
 
 const ROOT = "/project/";
 const COMPILER_OPTIONS = {
@@ -97,20 +98,24 @@ async function diagnose(api: API, tree: ReadonlyMap<string, string>): Promise<Pr
     program.getSyntacticDiagnostics(),
     program.getSemanticDiagnostics(),
   ]);
-  return found
+  const problems = found
     .flat()
     .filter((diagnostic) => diagnostic.category === DiagnosticCategory.Error)
     .map((diagnostic) => toProblem(diagnostic, tree));
+  for (const [path, content] of tree) {
+    if (path === SDK_FILE) continue;
+    const sourceFile = await program.getSourceFile(ROOT + path);
+    if (!sourceFile) throw new Error(`TypeScript did not load ${path}`);
+    problems.push(...forbiddenSourceMaps(path, content), ...forbiddenCalls(path, sourceFile));
+  }
+  return problems;
 }
 
 function toProblem(diagnostic: Diagnostic, tree: ReadonlyMap<string, string>): Problem {
   const file = diagnostic.fileName?.replace(ROOT, "") ?? "";
-  const before = (tree.get(file) ?? "").slice(0, diagnostic.pos).split("\n");
+  const message = flattenDiagnosticMessage(diagnostic, "\n");
   return {
-    file,
-    line: before.length,
-    column: (before.at(-1)?.length ?? 0) + 1,
-    message: flattenDiagnosticMessage(diagnostic, "\n"),
+    ...problemAt(file, tree.get(file) ?? "", diagnostic.pos, message),
     code: `TS${diagnostic.code}`,
   };
 }

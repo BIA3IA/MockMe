@@ -34,6 +34,7 @@ const GLOBALS_FILE = "globals.d.ts";
 /** Niente punti nei nomi: esclude `..`, i `.d.ts` e i file generati `$types.ts`. */
 const FILE_PATH = /^(state|lib(\/[\w-]+)+|routes\/[\w-]+\/[\w-]+)\.ts$/;
 const FOLDER = /^[\w-]+$/;
+const PARAM = /^[A-Za-z_]\w*$/;
 
 const sdkEntry = createRequire(import.meta.url).resolve("@mockme/sdk");
 const SDK_TYPES = readFileSync(sdkEntry.replace(/\.js$/, ".d.ts"), "utf8");
@@ -63,9 +64,17 @@ export function virtualTree(project: ProjectSource): Map<string, string> {
   return tree;
 }
 
-/** I parametri di un path: `/users/:id` ha `id`. */
+/** I parametri di un path: `/users/:id` ha `id`. Lancia se un nome non è valido. */
 export function pathParams(path: string): string[] {
-  return [...path.matchAll(/\/:(\w+)/g)].map((match) => match[1] as string);
+  const names = path
+    .split("/")
+    .filter((segment) => segment.startsWith(":"))
+    .map((segment) => segment.slice(1));
+  const valid = names.every((name) => PARAM.test(name) && name !== "__proto__");
+  if (!path.startsWith("/") || !valid || new Set(names).size < names.length) {
+    throw new Error(`Invalid route path: ${path}`);
+  }
+  return names;
 }
 
 function routeTypes(path: string, hasState: boolean): string {

@@ -122,7 +122,6 @@ describe("il compilatore vede solo il progetto", () => {
       ["import", 'import x from "/etc/passwd"; console.log(x);'],
       ["import relativo", 'import x from "../../../../../../etc/passwd"; console.log(x);'],
       ["pacchetto", 'import x from "typescript"; console.log(x);'],
-      ["import()", 'import("/etc/passwd");'],
       ["export", 'export * from "/etc/passwd";'],
     ] as const;
     for (const [name, source] of imports) {
@@ -133,11 +132,59 @@ describe("il compilatore vede solo il progetto", () => {
     }
   });
 
-  it("un riferimento a una source map sul disco non viene seguito", async () => {
-    const project = handler("return reply(200)", "//# sourceMappingURL=/etc/passwd");
-    const result = await compiler.compile(project, [LOGIN]);
-    expect(result.ok && JSON.stringify([...result.bundles])).not.toContain("root:");
+  // esbuild risolve queste forme da solo, senza chiedere al plugin.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: è codice da compilare
+  const path = "`../../../../../../proc/self/${n}`";
+  it.each([
+    ["import() con template", "import(PATH as string)"],
+    ["import() con attributi", 'import(PATH, { with: { type: "text" } })'],
+    ["import() con concatenazione", 'import("../../" + n + ".json")'],
+    ["import() letterale", 'import("./altro")'],
+    ["require", "require(PATH)"],
+    ["require con un cast", "(require as any)(PATH)"],
+    ["require con !", "require!(PATH)"],
+    ["require con escape", "requ\\u0069re(PATH)"],
+    ["require.resolve", "require.resolve(PATH)"],
+  ])("rifiuta %s anche se TypeScript viene zittito", async (_name, expression) => {
+    const source = `declare const require: any; const n: string = "environ";\n// @ts-ignore\n${expression.replace("PATH", path)};`;
+    const found = await problems(handler("return reply(200)", source));
+    expect(found).toContainEqual({
+      file: LOGIN,
+      line: 4,
+      column: expect.any(Number),
+      message: expect.stringContaining("use a static import"),
+    });
   });
+
+  it("accetta require e import come nomi di proprietà", async () => {
+    const source = "const x = { a: { require: (n: number) => n } }; x.a.require(1);";
+    expect(await problems(handler("return reply(200)", source))).toEqual([]);
+  });
+
+  it.each([
+    "//# sourceMappingURL=/etc/passwd",
+    "//# sourceMappingURL=file:///dev/zero",
+    "//@ sourceMappingURL=../../../x.map",
+    "/*# sourceMappingURL=file:///etc/passwd */",
+  ])("rifiuta %s: esbuild aprirebbe il file", async (comment) => {
+    const project = withFiles({ "lib/users.ts": `${example("lib/users.ts")}\n${comment}` });
+    expect(await problems(project)).toEqual([
+      {
+        file: "lib/users.ts",
+        line: example("lib/users.ts").split("\n").length + 1,
+        column: 5,
+        message: "sourceMappingURL is not supported: remove it",
+      },
+    ]);
+  });
+
+  it.each(["/:a-b", "/:__proto__", "/:1a", "/:", "/x/:id/:id", "users"])(
+    "rifiuta il path di route %s",
+    async (path) => {
+      const project = { ...login, routes: [{ folder: "login", path }] };
+      await expect(compiler.compile(project, [])).rejects.toThrow("Invalid route path");
+    },
+  );
 
   it.each([
     "../state.ts",
@@ -211,6 +258,14 @@ export default mock(({ reply }) => reply(200, explode("x")));`,
 });
 
 describe("tempo massimo", () => {
+  it("riparte dopo un file che fa cadere esbuild", async () => {
+    const deep = `${"(".repeat(300_000)}1${")".repeat(300_000)}`;
+    const project = withFiles({ "lib/deep.ts": `export const deep = ${deep};` });
+    const result = await compiler.compile(project, ["lib/deep.ts"]);
+    expect(result).toMatchObject({ ok: false, problems: [{ file: "lib/deep.ts" }] });
+    expect(await compiler.compile(login, [LOGIN])).toMatchObject({ ok: true });
+  });
+
   /** I processi `tsc --api` avviati da questo test. */
   const nativeProcesses = () => {
     const children = readFileSync(`/proc/self/task/${process.pid}/children`, "utf8").split(" ");

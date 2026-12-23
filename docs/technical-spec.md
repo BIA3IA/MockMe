@@ -210,7 +210,7 @@ Il Gateway riflette `Origin`, consente credenziali e gli header richiesti, espon
 | Sessioni con nome per progetto | 200 |
 | Handler in coda per sessione | 50 |
 | Ritardo massimo | 30 s |
-| Controllo dei tipi | 10 s |
+| Controllo dei tipi / bundle di un file | 10 s / 10 s |
 | Body conservato in cronologia | 64 KB |
 
 ## Sicurezza e privacy
@@ -230,6 +230,8 @@ Il Gateway riflette `Origin`, consente credenziali e gli header richiesti, espon
 
 ### Compilatore
 Riceve un file system virtuale che contiene solo il progetto, `mockme` e le librerie standard di TypeScript. esbuild risolve gli import solo da quell'albero. Un controllo che supera il limite viene interrotto e il processo riavviato.
+
+Alcune forme esbuild le risolve da solo, leggendo il disco senza passare dagli import del progetto: `import()` e `require` con un percorso calcolato e i commenti `sourceMappingURL`. Il compilatore rifiuta quindi ogni `import()`, ogni `require` e ogni `sourceMappingURL`, con file e riga. Le build vanno una alla volta con un limite di 10 s; se esbuild si blocca o cade, il file risulta in errore e la build successiva usa un processo nuovo.
 
 ### Cookie e hostname
 I cookie si condividono tra porte dello stesso host. Se dashboard e mock usassero lo stesso hostname, il cookie di accesso arriverebbe al Gateway e un handler potrebbe leggerlo. Difese:
